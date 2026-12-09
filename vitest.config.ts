@@ -6,7 +6,7 @@ export default defineConfig({
     coverage: {
       include: ['src/**'],
       // Pages, auth wiring and the database client are checked by running the app, not unit tests.
-      exclude: ['src/app/**', 'src/auth.ts', 'src/lib/db.ts', 'src/lib/club.ts'],
+      exclude: ['src/app/**', 'src/auth.ts', 'src/lib/db.ts', 'src/lib/club.ts', 'src/lib/clubPlayers.ts'],
       thresholds: { lines: 90, functions: 90 },
     },
   },

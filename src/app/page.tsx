@@ -1,7 +1,9 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { auth, signOut } from '../auth.ts';
 import { currentClub } from '../lib/club.ts';
-import { formatRupiah } from '../lib/format.ts';
+import { prisma } from '../lib/db.ts';
+import { formatDay, formatRupiah } from '../lib/format.ts';
 import { SignIn } from './SignIn.tsx';
 
 export default async function Home() {
@@ -11,28 +13,52 @@ export default async function Home() {
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
 
+  const sessions = await prisma.session.findMany({
+    where: { clubId: club.id, deletedAt: null },
+    orderBy: { date: 'desc' },
+    take: 10,
+    select: { id: true, date: true, time: true, status: true, _count: { select: { attendance: true } } },
+  });
+
   return (
     <main className="screen">
       <div className="topbar">
         <h1 className="display h-page">{club.name}</h1>
-        {/* Import from Reclub is the next screen to build. */}
-        <span className="btn btn-primary btn-small" aria-disabled="true" title="Coming next">
+        <Link href="/import" className="btn btn-primary btn-small">
           + New session
-        </span>
+        </Link>
       </div>
 
       <section className="card-dark" aria-label="Club balance">
         <div className="label">Club balance</div>
         <div className="display amount">{formatRupiah(0)}</div>
-        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>No sessions yet</div>
+        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>Counts payments once they’re sorted</div>
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h2 className="display h-section">Recent sessions</h2>
-        <div className="card empty">
-          <div style={{ fontWeight: 600 }}>No sessions yet</div>
-          <div className="small">After your next game, import the player list from Reclub to start.</div>
-        </div>
+        {sessions.length === 0 ? (
+          <div className="card empty">
+            <div style={{ fontWeight: 600 }}>No sessions yet</div>
+            <div className="small">After your next game, import the player list from Reclub to start.</div>
+          </div>
+        ) : (
+          <ul className="list card">
+            {sessions.map((s) => (
+              <li key={s.id}>
+                <Link href={`/sessions/${s.id}`} className="list-row list-link">
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{formatDay(s.date.toISOString())}</div>
+                    <div className="small">{s._count.attendance} players</div>
+                  </div>
+                  <div className="small" style={{ fontWeight: 600, color: s.status === 'OPEN' ? 'var(--accent-hover)' : 'var(--good)' }}>
+                    {s.status === 'OPEN' ? 'To sort' : 'Closed'}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <div className="spacer" />

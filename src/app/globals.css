@@ -95,3 +95,49 @@ button, input { font: inherit; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
 .empty { text-align: center; padding: 28px 16px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.back {
+  width: 44px; height: 44px; flex-shrink: 0;
+  border: 1px solid #e3e0d8; background: var(--surface); border-radius: 12px;
+  display: flex; align-items: center; justify-content: center; color: var(--ink);
+}
+.back:hover { color: var(--ink); background: #ece9e2; }
+
+.paste {
+  min-height: 150px; resize: vertical;
+  border: 1.5px dashed #c9c4b8; border-radius: 14px; padding: 12px 14px;
+  font: inherit; font-size: 13px; line-height: 1.5;
+  background: var(--surface); color: var(--ink);
+}
+.paste:focus { outline: 2px solid rgba(194, 65, 12, 0.25); border-color: var(--accent); }
+.paste::placeholder { color: #8a8d94; }
+
+.notice { background: #fff7ed; color: #7c2d12; border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.5; }
+.notice-bad { background: #fef2f2; color: var(--bad); font-weight: 500; }
+
+.stats-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stat { background: var(--surface); border-radius: 12px; padding: 10px 12px; }
+
+.check { background: var(--surface); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border: 2px solid transparent; }
+.check[data-open='true'] { border-color: #fdba74; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.choice {
+  min-height: 44px; padding: 0 10px;
+  border: 1px solid #e3e0d8; border-radius: 10px; background: var(--surface);
+  font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer;
+}
+.choice[aria-pressed='true'] { border: 2px solid var(--ink); background: #f4f2ed; }
+
+.footer-bar {
+  position: sticky; bottom: 0;
+  margin: 0 -20px; padding: 16px 20px 28px;
+  background: var(--bg); border-top: 1px solid #e3e0d8;
+}
+
+.list { list-style: none; margin: 0; padding: 4px 14px; }
+.list-row { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.list > li:last-child, .list > li:last-child .list-row { border-bottom: 0; }
+.list-link { color: var(--ink); text-decoration: none; }
+.list-link:hover { color: var(--ink); }

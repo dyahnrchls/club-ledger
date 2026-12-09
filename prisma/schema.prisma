@@ -140,6 +140,7 @@ model Attendance {
   paidByDeposit Boolean @default(false)
   /// Paid but didn't come: money stays with the club, no attendance.
   noShow      Boolean @default(false)
+  /// Not used yet: +1 guests pay for themselves.
   broughtById String?
   session     Session @relation(fields: [sessionId], references: [id])
   player      Player  @relation("attended", fields: [playerId], references: [id])

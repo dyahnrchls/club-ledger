@@ -2,8 +2,9 @@ import { notFound, redirect } from 'next/navigation';
 import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
-import { formatDay, formatRupiah } from '../../../lib/format.ts';
+import { formatDay } from '../../../lib/format.ts';
 import { BackLink } from '../../BackLink.tsx';
+import { SortBoard } from './SortBoard.tsx';
 
 export const metadata = { title: 'Session · Club Ledger' };
 
@@ -14,58 +15,59 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
 
-  const s = await prisma.session.findFirst({
-    where: { id, clubId: club.id, deletedAt: null },
-    include: {
-      attendance: {
-        include: { player: true },
-        orderBy: { player: { name: 'asc' } },
+  const [s, holders] = await Promise.all([
+    prisma.session.findFirst({
+      where: { id, clubId: club.id, deletedAt: null },
+      include: {
+        attendance: { include: { player: { select: { name: true, type: true } } } },
+        expenses: { orderBy: { id: 'asc' } },
       },
-    },
-  });
+    }),
+    prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+  ]);
   if (!s) notFound();
 
+  // Organizers' accounts first, Cash last.
+  holders.sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
   const day = s.date.toISOString().slice(0, 10);
-  const expected = s.attendance.reduce((sum, a) => sum + a.amount, 0);
+  const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;
 
   return (
-    <main className="screen">
+    <main className="screen" style={{ paddingBottom: 0 }}>
       <div className="topbar" style={{ justifyContent: 'flex-start' }}>
         <BackLink />
-        <div>
+        <div style={{ flexGrow: 1 }}>
+          <div className="small" style={{ fontWeight: 500 }}>
+            {[s.venue, `${came} players`].filter(Boolean).join(' · ')}
+          </div>
           <h1 className="display" style={{ fontSize: 22, margin: 0 }}>
             {formatDay(day)}
             {s.time ? ` · ${s.time}` : ''}
           </h1>
-          <div className="small">{[s.venue, `${s.attendance.length} players`].filter(Boolean).join(' · ')}</div>
         </div>
+        <span className="pill" data-status={s.status}>
+          {s.status === 'OPEN' ? 'To sort' : 'Closed'}
+        </span>
       </div>
 
-      <section className="card-dark" aria-label="Expected income">
-        <div className="label">Expected from players</div>
-        <div className="display amount">{formatRupiah(expected)}</div>
-        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>Nobody is sorted yet. Sorting who paid comes next.</div>
-      </section>
-
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <h2 className="display h-section">Players</h2>
-        <ul className="list card">
-          {s.attendance.map((a) => (
-            <li key={a.id} className="list-row">
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 600 }}>{a.player.name}</div>
-                <div className="small">{a.player.type === 'MEMBER' ? 'Member' : 'Reclub'}</div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: 14, fontWeight: 700 }}>{formatRupiah(a.amount)}</div>
-                <div className="small" style={{ color: 'var(--accent-hover)' }}>
-                  Unpaid
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <SortBoard
+        sessionId={s.id}
+        date={day}
+        status={s.status}
+        holders={holders}
+        gorCost={club.gorCost}
+        entries={s.attendance.map((a) => ({
+          id: a.id,
+          playerId: a.playerId,
+          name: a.player.name,
+          type: a.player.type,
+          amount: a.amount,
+          holderId: a.holderId,
+          paidByDeposit: a.paidByDeposit,
+          noShow: a.noShow,
+        }))}
+        expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount, holderId: x.holderId }))}
+      />
     </main>
   );
 }

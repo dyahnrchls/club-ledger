@@ -49,6 +49,10 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
   if (clash) return { error: `There’s already a session on ${formatDay(parsed.date)}. Open it from Home.` };
 
   const prices = { MEMBER: club.memberPrice, RECLUB: club.reclubPrice };
+  // The weekly court cost goes in straight away, paid from an organizer's account (changeable when sorting).
+  const courtPayer =
+    (await prisma.holder.findFirst({ where: { clubId: club.id, NOT: { name: 'Cash' } }, orderBy: { name: 'asc' } })) ??
+    (await prisma.holder.findFirst({ where: { clubId: club.id } }));
   const byId = new Map(players.map((p) => [p.id, p]));
   let sessionId: string;
 
@@ -83,6 +87,10 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             attendance: {
               create: result.rows.map((row) => ({ playerId: ids[row.index]!, amount: amounts[row.index]! })),
             },
+            expenses:
+              courtPayer && club.gorCost > 0
+                ? { create: { category: 'GOR', amount: club.gorCost, holderId: courtPayer.id } }
+                : undefined,
           },
           select: { id: true },
         });

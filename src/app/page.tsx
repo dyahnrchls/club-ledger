@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { auth, signOut } from '../auth.ts';
 import { currentClub } from '../lib/club.ts';
 import { prisma } from '../lib/db.ts';
+import { clubSummary } from '../lib/ledger.ts';
 import { formatDay, formatRupiah } from '../lib/format.ts';
 import { SignIn } from './SignIn.tsx';
 
@@ -13,6 +14,7 @@ export default async function Home() {
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
 
+  const { balance, netBySession } = await clubSummary(club.id);
   const sessions = await prisma.session.findMany({
     where: { clubId: club.id, deletedAt: null },
     orderBy: { date: 'desc' },
@@ -31,8 +33,8 @@ export default async function Home() {
 
       <section className="card-dark" aria-label="Club balance">
         <div className="label">Club balance</div>
-        <div className="display amount">{formatRupiah(0)}</div>
-        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>Counts payments once they’re sorted</div>
+        <div className="display amount">{formatRupiah(balance.total)}</div>
+        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>Sorted payments minus expenses</div>
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -51,8 +53,14 @@ export default async function Home() {
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{formatDay(s.date.toISOString())}</div>
                     <div className="small">{s._count.attendance} players</div>
                   </div>
-                  <div className="small" style={{ fontWeight: 600, color: s.status === 'OPEN' ? 'var(--accent-hover)' : 'var(--good)' }}>
-                    {s.status === 'OPEN' ? 'To sort' : 'Closed'}
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: (netBySession.get(s.id) ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)' }}>
+                      {(netBySession.get(s.id) ?? 0) >= 0 ? '+' : ''}
+                      {formatRupiah(netBySession.get(s.id) ?? 0)}
+                    </div>
+                    <div className="small" style={{ fontWeight: 600, color: s.status === 'OPEN' ? 'var(--accent-hover)' : 'var(--good)' }}>
+                      {s.status === 'OPEN' ? 'To sort' : 'Closed'}
+                    </div>
                   </div>
                 </Link>
               </li>

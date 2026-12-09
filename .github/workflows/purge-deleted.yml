@@ -1,0 +1,17 @@
+name: Purge deleted sessions
+
+# Deleted sessions can be restored for 30 days. After that, this job asks the
+# app to remove them for good. The app checks the secret before doing anything.
+on:
+  schedule:
+    - cron: '17 20 * * *' # every day, 03:17 Jakarta time
+  workflow_dispatch:
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the purge endpoint
+        run: |
+          curl --fail -X POST "${{ secrets.APP_URL }}/api/cron/purge-deleted" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

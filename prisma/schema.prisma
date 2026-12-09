@@ -1,0 +1,206 @@
+// Club ledger: who came, who paid whom, and how much is in the kas.
+// Money is always whole rupiah (Int). Balances are never stored: they are
+// calculated from sessions, deposits, transfers and outflows (see src/money.ts).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlayerType {
+  MEMBER // 20k
+  RECLUB // 30k
+}
+
+enum OrganizerRole {
+  OWNER
+  ORGANIZER
+}
+
+enum SessionStatus {
+  OPEN   // still sorting who paid
+  CLOSED // done; still editable, every edit is logged
+}
+
+model User {
+  id         String           @id @default(cuid())
+  email      String           @unique
+  name       String
+  googleId   String           @unique
+  clubs      ClubOrganizer[]
+  auditLogs  AuditLog[]
+  createdAt  DateTime         @default(now())
+}
+
+model Club {
+  id          String          @id @default(cuid())
+  name        String
+  memberPrice Int             @default(20000)
+  reclubPrice Int             @default(30000)
+  gorCost     Int             @default(110000)
+  organizers  ClubOrganizer[]
+  invites     Invite[]
+  holders     Holder[]
+  players     Player[]
+  sessions    Session[]
+  createdAt   DateTime        @default(now())
+}
+
+model ClubOrganizer {
+  clubId String
+  userId String
+  role   OrganizerRole @default(ORGANIZER)
+  club   Club          @relation(fields: [clubId], references: [id])
+  user   User          @relation(fields: [userId], references: [id])
+
+  @@id([clubId, userId])
+}
+
+model Invite {
+  id        String    @id @default(cuid())
+  clubId    String
+  token     String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  club      Club      @relation(fields: [clubId], references: [id])
+}
+
+/// Where money sits: an organizer's bank account, a cash box, etc.
+/// Named per club, e.g. "Andi · transfer", "Cash".
+model Holder {
+  id        String       @id @default(cuid())
+  clubId    String
+  name      String
+  club      Club         @relation(fields: [clubId], references: [id])
+  payments  Attendance[]
+  expenses  Expense[]
+  topups    DepositTopup[]
+  outflows  Outflow[]
+  transfersOut Transfer[] @relation("from")
+  transfersIn  Transfer[] @relation("to")
+}
+
+model Player {
+  id            String         @id @default(cuid())
+  clubId        String
+  name          String
+  type          PlayerType     @default(RECLUB)
+  priceOverride Int?
+  club          Club           @relation(fields: [clubId], references: [id])
+  aliases       PlayerAlias[]
+  attendance    Attendance[]   @relation("attended")
+  topups        DepositTopup[]
+  guests        Attendance[]   @relation("broughtBy")
+  createdAt     DateTime       @default(now())
+
+  @@index([clubId, name])
+}
+
+/// Other spellings confirmed by an organizer ("fadisan" → fadhlisan).
+model PlayerAlias {
+  id       String @id @default(cuid())
+  playerId String
+  alias    String
+  player   Player @relation(fields: [playerId], references: [id])
+
+  @@unique([playerId, alias])
+}
+
+model Session {
+  id          String        @id @default(cuid())
+  clubId      String
+  date        DateTime      @db.Date
+  time        String?
+  venue       String?
+  status      SessionStatus @default(OPEN)
+  /// Soft delete: restorable for 30 days, then purged by a scheduled job.
+  deletedAt   DateTime?
+  createdById String
+  club        Club          @relation(fields: [clubId], references: [id])
+  attendance  Attendance[]
+  expenses    Expense[]
+  auditLogs   AuditLog[]
+  createdAt   DateTime      @default(now())
+
+  @@index([clubId, date])
+}
+
+model Attendance {
+  id          String  @id @default(cuid())
+  sessionId   String
+  playerId    String
+  /// Price at the time, so later price changes don't rewrite history.
+  amount      Int
+  /// null + paidByDeposit=false → not sorted yet (unpaid)
+  holderId    String?
+  paidByDeposit Boolean @default(false)
+  /// Paid but didn't come: money stays with the club, no attendance.
+  noShow      Boolean @default(false)
+  broughtById String?
+  session     Session @relation(fields: [sessionId], references: [id])
+  player      Player  @relation("attended", fields: [playerId], references: [id])
+  holder      Holder? @relation(fields: [holderId], references: [id])
+  broughtBy   Player? @relation("broughtBy", fields: [broughtById], references: [id])
+
+  @@unique([sessionId, playerId])
+}
+
+model Expense {
+  id        String   @id @default(cuid())
+  sessionId String?
+  category  String   // "GOR", "Photographer", "Subsidy"…
+  amount    Int
+  holderId  String
+  session   Session? @relation(fields: [sessionId], references: [id])
+  holder    Holder   @relation(fields: [holderId], references: [id])
+}
+
+model DepositTopup {
+  id       String   @id @default(cuid())
+  playerId String
+  holderId String
+  amount   Int
+  paidAt   DateTime @default(now())
+  player   Player   @relation(fields: [playerId], references: [id])
+  holder   Holder   @relation(fields: [holderId], references: [id])
+}
+
+/// Moving money between holders. The club total doesn't change.
+model Transfer {
+  id       String   @id @default(cuid())
+  fromId   String
+  toId     String
+  amount   Int
+  at       DateTime @default(now())
+  from     Holder   @relation("from", fields: [fromId], references: [id])
+  to       Holder   @relation("to", fields: [toId], references: [id])
+}
+
+/// Money leaving the club ("uang keluar").
+model Outflow {
+  id       String   @id @default(cuid())
+  holderId String
+  amount   Int
+  note     String
+  at       DateTime @default(now())
+  holder   Holder   @relation(fields: [holderId], references: [id])
+}
+
+/// "Sinta moved Nabila from Andi to Sinta · 22:04"
+model AuditLog {
+  id        String   @id @default(cuid())
+  sessionId String?
+  actorId   String
+  action    String   // "attendance.move", "session.delete", ...
+  before    Json?
+  after     Json?
+  at        DateTime @default(now())
+  session   Session? @relation(fields: [sessionId], references: [id])
+  actor     User     @relation(fields: [actorId], references: [id])
+
+  @@index([sessionId, at])
+}

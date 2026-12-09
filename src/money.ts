@@ -1,0 +1,176 @@
+/**
+ * Money rules for the club. Pure functions, no database: easy to test.
+ *
+ * All amounts are whole rupiah (integers). Never use decimals for money.
+ */
+
+export type PlayerType = 'MEMBER' | 'RECLUB';
+
+/** Members pay 20k, everyone who joins through Reclub pays 30k. */
+export const DEFAULT_PRICES: Record<PlayerType, number> = {
+  MEMBER: 20_000,
+  RECLUB: 30_000,
+};
+
+/** Where money sits: one id per account the club uses, e.g. each organizer's bank account and a cash box. */
+export type HolderId = string;
+
+/** Paid earlier from a deposit, so no new money comes in today. */
+export const DEPOSIT = 'DEPOSIT' as const;
+
+export interface Player {
+  id: string;
+  name: string;
+  type: PlayerType;
+  /** Set only for a player with a special fixed price. */
+  priceOverride?: number | null;
+}
+
+export interface AttendanceEntry {
+  playerId: string;
+  /** Who received the money. null = not sorted yet, which means unpaid. */
+  paidTo: HolderId | typeof DEPOSIT | null;
+  /** Price for this session, copied in when the player is added. */
+  amount: number;
+  /** Paid but didn't come: the money stays with the club. */
+  noShow: boolean;
+}
+
+export interface Expense {
+  category: string;
+  amount: number;
+  paidFrom: HolderId;
+}
+
+export interface Session {
+  id: string;
+  date: string; // ISO date, e.g. "2026-12-05"
+  entries: AttendanceEntry[];
+  expenses: Expense[];
+  deletedAt?: string | null;
+}
+
+export const GOR_COST = 110_000;
+
+export function assertAmount(amount: number): void {
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new Error(`Invalid amount: ${amount}. Use whole rupiah, 0 or more.`);
+  }
+}
+
+export function priceFor(player: Player, prices = DEFAULT_PRICES): number {
+  return player.priceOverride ?? prices[player.type];
+}
+
+/** Every new session starts with the weekly GOR cost. */
+export function defaultExpenses(paidFrom: HolderId): Expense[] {
+  return [{ category: 'GOR', amount: GOR_COST, paidFrom }];
+}
+
+export interface SessionSummary {
+  collectedByHolder: Record<HolderId, number>;
+  /** New money that came in for this session. */
+  collected: number;
+  /** Paid from deposits that were already counted when topped up. */
+  depositUsed: number;
+  expenses: number;
+  /** collected − expenses. Matches "total pendapatan" in the old notes. */
+  net: number;
+  /** Came but nobody received their money yet. */
+  unpaid: string[];
+  /** Everyone who actually came (paid or not). */
+  attended: string[];
+}
+
+export function summarizeSession(session: Session): SessionSummary {
+  const collectedByHolder: Record<HolderId, number> = {};
+  let depositUsed = 0;
+  const unpaid: string[] = [];
+  const attended: string[] = [];
+
+  for (const e of session.entries) {
+    assertAmount(e.amount);
+    if (!e.noShow) attended.push(e.playerId);
+    if (e.paidTo === null) {
+      if (!e.noShow) unpaid.push(e.playerId);
+    } else if (e.paidTo === DEPOSIT) {
+      depositUsed += e.amount;
+    } else {
+      collectedByHolder[e.paidTo] = (collectedByHolder[e.paidTo] ?? 0) + e.amount;
+    }
+  }
+
+  let expenses = 0;
+  for (const x of session.expenses) {
+    assertAmount(x.amount);
+    expenses += x.amount;
+  }
+
+  const collected = Object.values(collectedByHolder).reduce((a, b) => a + b, 0);
+  return { collectedByHolder, collected, depositUsed, expenses, net: collected - expenses, unpaid, attended };
+}
+
+/** Everything that changes the club's money. */
+export type LedgerEvent =
+  | { kind: 'SESSION'; session: Session }
+  | { kind: 'DEPOSIT_TOPUP'; playerId: string; amount: number; paidTo: HolderId }
+  /** Moving money between holders (e.g. the kas goes over 2jt and moves to another organizer). Total doesn't change. */
+  | { kind: 'TRANSFER'; from: HolderId; to: HolderId; amount: number }
+  /** Money leaving the club ("uang keluar"). */
+  | { kind: 'OUTFLOW'; from: HolderId; amount: number; note: string };
+
+const isLive = (e: LedgerEvent) => e.kind !== 'SESSION' || !e.session.deletedAt;
+
+export interface ClubBalance {
+  total: number;
+  byHolder: Record<HolderId, number>;
+}
+
+/** The balance is always calculated from events, never stored, so edits can't make it wrong. */
+export function clubBalance(events: LedgerEvent[]): ClubBalance {
+  const byHolder: Record<HolderId, number> = {};
+  const add = (h: HolderId, n: number) => {
+    byHolder[h] = (byHolder[h] ?? 0) + n;
+  };
+
+  for (const ev of events.filter(isLive)) {
+    switch (ev.kind) {
+      case 'SESSION': {
+        const s = summarizeSession(ev.session);
+        for (const [h, n] of Object.entries(s.collectedByHolder)) add(h, n);
+        for (const x of ev.session.expenses) add(x.paidFrom, -x.amount);
+        break;
+      }
+      case 'DEPOSIT_TOPUP':
+        assertAmount(ev.amount);
+        add(ev.paidTo, ev.amount);
+        break;
+      case 'TRANSFER':
+        assertAmount(ev.amount);
+        add(ev.from, -ev.amount);
+        add(ev.to, ev.amount);
+        break;
+      case 'OUTFLOW':
+        assertAmount(ev.amount);
+        add(ev.from, -ev.amount);
+        break;
+    }
+  }
+
+  const total = Object.values(byHolder).reduce((a, b) => a + b, 0);
+  return { total, byHolder };
+}
+
+/** Top-ups minus sessions paid from the deposit (deleted sessions give it back). */
+export function depositBalance(playerId: string, events: LedgerEvent[]): number {
+  let balance = 0;
+  for (const ev of events.filter(isLive)) {
+    if (ev.kind === 'DEPOSIT_TOPUP' && ev.playerId === playerId) balance += ev.amount;
+    if (ev.kind === 'SESSION') {
+      for (const e of ev.session.entries) {
+        if (e.playerId === playerId && e.paidTo === DEPOSIT) balance -= e.amount;
+      }
+    }
+  }
+  return balance;
+}

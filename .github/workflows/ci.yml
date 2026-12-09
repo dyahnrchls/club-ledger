@@ -23,3 +23,7 @@ jobs:
           DATABASE_URL: postgresql://user:pass@localhost:5432/db
       - run: pnpm typecheck
       - run: pnpm coverage
+      - run: pnpm build
+        env:
+          AUTH_SECRET: ci-build-only
+          DATABASE_URL: postgresql://user:pass@localhost:5432/db

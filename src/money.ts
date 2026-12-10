@@ -15,6 +15,9 @@ export const DEFAULT_PRICES: Record<PlayerType, number> = {
 /** Where money sits: one id per account the club uses, e.g. each organizer's bank account and a cash box. */
 export type HolderId = string;
 
+/** Money out with no account named: taken from the one club balance. */
+export const CLUB = 'CLUB' as const;
+
 /** Paid earlier from a deposit, so no new money comes in today. */
 export const DEPOSIT = 'DEPOSIT' as const;
 

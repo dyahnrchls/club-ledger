@@ -2,7 +2,7 @@
  * Sorting who paid: moving players between "not sorted", an account, and "didn't come".
  * Pure functions shared by the screen (instant feedback) and the server (saving).
  */
-import { DEPOSIT, type PlayerType, type Session } from '../money.ts';
+import { CLUB, DEPOSIT, type PlayerType, type Session } from '../money.ts';
 
 export interface SortEntry {
   id: string;
@@ -103,7 +103,7 @@ export function toMoneySession(
   id: string,
   date: string,
   entries: Pick<SortEntry, 'playerId' | 'amount' | 'holderId' | 'paidByDeposit' | 'noShow'>[],
-  expenses: { category: string; amount: number; holderId: string }[],
+  expenses: { category: string; amount: number; holderId: string | null }[],
   deletedAt: string | null = null,
   adjustments: { amount: number; note: string; holderId: string }[] = [],
 ): Session {
@@ -117,7 +117,7 @@ export function toMoneySession(
       noShow: e.noShow,
       paidTo: e.paidByDeposit ? DEPOSIT : e.holderId,
     })),
-    expenses: expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holderId })),
+    expenses: expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holderId ?? CLUB })),
     adjustments: adjustments.map((a) => ({ amount: a.amount, note: a.note, paidTo: a.holderId })),
   };
 }

@@ -1,6 +1,6 @@
 import { prisma, type Db } from './db.ts';
 import { toMoneySession } from './sort.ts';
-import { balanceFromTotals, depositsFromTotals, type ClubBalance, type LedgerEvent } from '../money.ts';
+import { CLUB, balanceFromTotals, depositsFromTotals, type ClubBalance, type LedgerEvent } from '../money.ts';
 
 /**
  * Every money event of a club, in the shape src/money.ts calculates from.
@@ -38,12 +38,12 @@ export async function clubLedger(clubId: string, db: Db = prisma): Promise<Ledge
   ];
 }
 
-/** groupBy rows → { key: sum }. */
+/** groupBy rows → { key: sum }. Rows with no account belong to the club balance itself (CLUB). */
 function sums<K extends string>(rows: ({ _sum: { amount: number | null } } & Record<K, string | null>)[], key: K) {
   const out: Record<string, number> = {};
   for (const r of rows) {
-    const k = r[key];
-    if (k !== null) out[k] = r._sum.amount ?? 0;
+    const k = r[key] ?? CLUB;
+    out[k] = (out[k] ?? 0) + (r._sum.amount ?? 0);
   }
   return out;
 }

@@ -108,20 +108,19 @@ describe('toMoneySession', () => {
 });
 
 describe('parseExpenseForm', () => {
-  it('accepts a named amount and who paid it', () => {
-    expect(parseExpenseForm({ category: '  Photographer ', amount: '150k', holderId: 'h-cash' })).toEqual({
+  it('accepts a named amount: always from the club balance, no account', () => {
+    expect(parseExpenseForm({ category: '  Photographer ', amount: '150k' })).toEqual({
       ok: true,
-      data: { category: 'Photographer', amount: 150_000, holderId: 'h-cash' },
+      data: { category: 'Photographer', amount: 150_000 },
     });
   });
 
   it.each([
-    [{ amount: '10', holderId: 'h' }, /what it was for/],
-    [{ category: 'x'.repeat(41), amount: '10', holderId: 'h' }, /40/],
-    [{ category: 'GOR', amount: 'abc', holderId: 'h' }, /amount/],
-    [{ category: 'GOR', amount: '0', holderId: 'h' }, /amount/],
-    [{ category: 'GOR', amount: '999999999', holderId: 'h' }, /too large/],
-    [{ category: 'GOR', amount: '110000' }, /who paid/],
+    [{ amount: '10' }, /what it was for/],
+    [{ category: 'x'.repeat(41), amount: '10' }, /40/],
+    [{ category: 'GOR', amount: 'abc' }, /amount/],
+    [{ category: 'GOR', amount: '0' }, /amount/],
+    [{ category: 'GOR', amount: '999999999' }, /too large/],
   ])('rejects %j', (input, message) => {
     const result = parseExpenseForm(input);
     expect(result.ok).toBe(false);

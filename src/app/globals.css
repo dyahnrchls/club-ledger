@@ -204,3 +204,37 @@ button.group-row:hover { background: #f8f6f1; }
 .card-dark .bone { background: #2e2f33; }
 @keyframes bone-pulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+
+/* Undo bar: after every change, ~5 s, instead of "Are you sure?" pop-ups. */
+.undo-bar {
+  position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); z-index: 20;
+  width: min(440px, calc(100% - 32px)); min-height: 52px; overflow: hidden;
+  display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 16px;
+  background: var(--ink); color: #fff; border-radius: 14px; font-size: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.undo-text { flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-btn { min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; color: var(--accent-bright); font-weight: 700; font-size: 14px; cursor: pointer; }
+.undo-btn:hover { background: #26272b; }
+.undo-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--accent-bright); transform-origin: left; animation: undo-shrink linear forwards; }
+@keyframes undo-shrink { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .undo-timer { animation: none; } }
+
+.history { list-style: none; margin: 0; padding: 4px 10px 6px; display: flex; flex-direction: column; }
+.history-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.history-row:last-child { border-bottom: 0; }
+.avatar { width: 28px; height: 28px; flex-shrink: 0; border-radius: 99px; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+
+.tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tool { min-height: 44px; border: 1.5px dashed #c9c4b8; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; padding: 0 10px; }
+.tool[aria-expanded='true'] { border-style: solid; border-color: var(--ink); }
+.suggest { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.suggest button { width: 100%; min-height: 44px; text-align: left; border: 0; border-radius: 10px; background: #f8f6f1; padding: 0 12px; font-size: 14px; color: var(--ink); cursor: pointer; }
+.suggest button:hover { background: #efece5; }
+.suggest .new { background: transparent; border: 1px dashed #c9c4b8; font-weight: 600; }
+.btn-danger { background: transparent; color: var(--bad); border: 1px solid #f3c4c4; height: 48px; font-size: 14px; border-radius: 12px; width: 100%; }
+.btn-danger:hover { background: #fef2f2; color: var(--bad); }
+.btn-head { height: 40px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 600; border: 1px solid var(--ink); background: transparent; color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; }
+.btn-head:hover { background: var(--ink); color: #fff; }
+.btn-head[data-primary='true'] { background: var(--ink); color: #fff; }
+.footer-bar .move-danger { color: var(--bad); border-color: #f3c4c4; }

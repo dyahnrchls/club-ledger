@@ -159,14 +159,15 @@ model Attendance {
   @@unique([sessionId, playerId])
 }
 
+/// Money a session spends. Always taken from the one club balance; holderId is only kept on old rows.
 model Expense {
   id        String   @id @default(cuid())
   sessionId String?
-  category  String   // "GOR", "Photographer", "Subsidy"…
+  category  String   // the weekly cost ("GOR"), "Photographer", "Subsidy"…
   amount    Int
-  holderId  String
+  holderId  String?
   session   Session? @relation(fields: [sessionId], references: [id])
-  holder    Holder   @relation(fields: [holderId], references: [id])
+  holder    Holder?  @relation(fields: [holderId], references: [id])
 }
 
 model DepositTopup {
@@ -240,9 +241,11 @@ model Adjustment {
   @@index([holderId])
 }
 
-/// "Sinta moved Nabila from Andi to Sinta · 22:04"
+/// "Sinta moved Nabila from Andi to Sinta · 22:04". Also what Undo reads to put a change back.
 model AuditLog {
   id        String   @id @default(cuid())
+  /// Set on every new row, so a change outside a session (a player, money out) can be undone safely.
+  clubId    String?
   sessionId String?
   actorId   String
   action    String   // "attendance.move", "session.delete", ...
@@ -253,4 +256,5 @@ model AuditLog {
   actor     User     @relation(fields: [actorId], references: [id])
 
   @@index([sessionId, at])
+  @@index([clubId, at])
 }

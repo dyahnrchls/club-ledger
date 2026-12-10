@@ -120,6 +120,7 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
 
         await tx.auditLog.create({
           data: {
+            clubId: club.id,
             sessionId: created.id,
             actorId: session.user.id,
             action: 'session.import',

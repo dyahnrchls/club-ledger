@@ -43,6 +43,7 @@ export async function setPlayerPrice(
     prisma.player.update({ where: { id: player.id }, data: { type: input.type, priceOverride } }),
     prisma.auditLog.create({
       data: {
+        clubId,
         actorId: userId,
         action: 'player.price',
         before: { playerId: player.id, type: player.type, priceOverride: player.priceOverride },
@@ -91,7 +92,7 @@ export async function mergePlayers(keepId: string, otherId: string): Promise<Pla
     prisma.playerAlias.createMany({ data: aliases, skipDuplicates: true }),
     prisma.player.delete({ where: { id: other.id } }),
     prisma.auditLog.create({
-      data: { actorId: userId, action: 'player.merge', before: { removed: other.id, name: other.name }, after: { kept: keep.id, name: keep.name } },
+      data: { clubId, actorId: userId, action: 'player.merge', before: { removed: other.id, name: other.name }, after: { kept: keep.id, name: keep.name } },
     }),
   ]);
   revalidatePath('/players');

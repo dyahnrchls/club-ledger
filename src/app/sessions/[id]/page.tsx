@@ -1,24 +1,30 @@
+import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
 import { formatDay } from '../../../lib/format.ts';
 import { depositBalancesSql } from '../../../lib/ledger.ts';
+import { priceFor } from '../../../money.ts';
 import { timed } from '../../../lib/perf.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { SortBoard } from './SortBoard.tsx';
+import { History } from './History.tsx';
+import { DeleteSession } from './DeleteSession.tsx';
 
 export const metadata = { title: 'Session · Club Ledger' };
 
-export default async function SessionPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+/** "Dyah Nurcahyani" → "Dyah": the History reads like the notes did. */
+const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
+
+export default async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ edit?: string }> }) {
+  const [{ id }, { edit }] = await Promise.all([params, searchParams]);
   const session = await auth();
   if (!session) redirect('/');
-  const { club, s, deposits } = await timed('Session', async () => {
+  const { club, s, deposits, roster, history } = await timed('Session', async () => {
     const club = await currentClub(session.user.id);
     if (!club) redirect('/setup');
-    const [s, deposits] = await Promise.all([
-      // The session with its attendance, players and the club's holders, in one query.
+    const [s, deposits, roster, history] = await Promise.all([
       prisma.session.findFirst({
         where: { id, clubId: club.id, deletedAt: null },
         include: {
@@ -30,8 +36,19 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
         },
       }),
       depositBalancesSql(club.id),
+      prisma.player.findMany({
+        where: { clubId: club.id },
+        select: { id: true, name: true, type: true, priceOverride: true, aliases: { select: { alias: true } } },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.auditLog.findMany({
+        where: { sessionId: id, session: { clubId: club.id } },
+        orderBy: { at: 'desc' },
+        take: 100,
+        select: { id: true, action: true, before: true, after: true, at: true, actorId: true, actor: { select: { name: true } } },
+      }),
     ]);
-    return { club, s, deposits };
+    return { club, s, deposits, roster, history };
   });
   if (!s) notFound();
 
@@ -40,12 +57,18 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   holders.sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
   const day = s.date.toISOString().slice(0, 10);
   const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;
+  const editable = s.status === 'OPEN' || edit === '1';
+  const prices = { MEMBER: club.memberPrice, RECLUB: club.reclubPrice };
+
+  const holderNames = new Map(holders.map((h) => [h.id, h.name]));
+  const entryNames = new Map(s.attendance.map((a) => [a.id, a.player.name]));
+  const actorOrder = [...new Set(history.map((h) => h.actorId).reverse())];
 
   return (
-    <main className="screen" style={{ paddingBottom: 0 }}>
+    <main className="screen" style={{ paddingBottom: editable ? 0 : undefined }}>
       <div className="topbar" style={{ justifyContent: 'flex-start' }}>
         <BackLink />
-        <div style={{ flexGrow: 1 }}>
+        <div style={{ flexGrow: 1, minWidth: 0 }}>
           <div className="small" style={{ fontWeight: 500 }}>
             {[s.venue, `${came} players`].filter(Boolean).join(' · ')}
           </div>
@@ -57,14 +80,27 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
         <span className="pill" data-status={s.status}>
           {s.status === 'OPEN' ? 'To sort' : 'Closed'}
         </span>
+        {s.status === 'CLOSED' &&
+          (editable ? (
+            <Link href={`/sessions/${s.id}`} className="btn-head" data-primary="true" replace>
+              Done
+            </Link>
+          ) : (
+            <Link href={`/sessions/${s.id}?edit=1`} className="btn-head" replace>
+              Edit
+            </Link>
+          ))}
       </div>
 
       <SortBoard
         sessionId={s.id}
         date={day}
         status={s.status}
+        editable={editable}
         holders={holders}
-        gorCost={club.gorCost}
+        weeklyCost={{ name: 'GOR', amount: club.gorCost }}
+        newPlayerPrice={club.reclubPrice}
+        roster={roster.map((p) => ({ id: p.id, name: p.name, type: p.type, price: priceFor(p, prices), aliases: p.aliases.map((a) => a.alias) }))}
         entries={s.attendance.map((a) => ({
           id: a.id,
           playerId: a.playerId,
@@ -75,11 +111,18 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
           paidByDeposit: a.paidByDeposit,
           noShow: a.noShow,
         }))}
-        expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount, holderId: x.holderId }))}
+        expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount }))}
         topups={s.topups.map((t) => ({ id: t.id, playerId: t.playerId, name: t.player.name, amount: t.amount, holderId: t.holderId }))}
         deposits={deposits}
         adjustments={s.adjustments.map((a) => ({ id: a.id, amount: a.amount, note: a.note, holderId: a.holderId }))}
-      />
+      >
+        <History
+          rows={history.map((h) => ({ ...h, at: h.at.toISOString(), actorName: firstName(h.actor.name) }))}
+          ctx={{ holderName: (hid) => holderNames.get(hid), entryName: (eid) => entryNames.get(eid) }}
+          actorOrder={actorOrder}
+        />
+        <DeleteSession sessionId={s.id} />
+      </SortBoard>
     </main>
   );
 }

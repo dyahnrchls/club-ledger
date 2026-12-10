@@ -1,164 +1,99 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
-import { currentClub } from '../../../lib/club.ts';
+import { attempt, currentActor, type ActionResult } from '../../../lib/actor.ts';
 import { MAX_AMOUNT, parseRupiah } from '../../../lib/clubForm.ts';
 import { parseExpenseForm } from '../../../lib/expenseForm.ts';
-import { depositBalancesSql } from '../../../lib/ledger.ts';
-import { autoDepositIds, isMoveTarget, movePatch } from '../../../lib/sort.ts';
+import * as ops from '../../../lib/sessionOps.ts';
+import { isMoveTarget } from '../../../lib/sort.ts';
 
-export interface ActionResult {
-  error?: string;
-}
+export type { ActionResult };
 
-/** Signed in, runs a club, and the session belongs to that club. */
-async function ownedSession(sessionId: string) {
-  const session = await auth();
-  if (!session) throw new Error('Not signed in');
-  const club = await currentClub(session.user.id);
-  if (!club) throw new Error('No club');
-  const s = await prisma.session.findFirst({
-    where: { id: sessionId, clubId: club.id, deletedAt: null },
-    select: { id: true },
-  });
-  if (!s) throw new Error('Session not found');
-  return { userId: session.user.id, clubId: club.id, sessionId: s.id };
-}
-
-async function clubHolder(clubId: string, holderId: string) {
-  return prisma.holder.findFirst({ where: { id: holderId, clubId }, select: { id: true, name: true } });
-}
-
-function done(sessionId: string): ActionResult {
+function done<T extends object>(sessionId: string, result: T): T {
   revalidatePath(`/sessions/${sessionId}`);
   revalidatePath('/');
-  return {};
+  return result;
 }
+
+const run = <T extends object>(sessionId: string, work: (actor: ops.Actor) => Promise<T>) =>
+  attempt(async () => done(sessionId, await work(await currentActor())));
 
 export async function moveEntries(sessionId: string, ids: string[], target: unknown): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
-  if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id) => typeof id === 'string')) {
-    return { error: 'Pick at least one player.' };
-  }
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return { error: 'Pick at least one player.' };
   if (!isMoveTarget(target)) return { error: 'Unknown destination.' };
-  if (target.kind === 'holder' && !(await clubHolder(own.clubId, target.holderId))) {
-    return { error: 'That account isn’t part of this club.' };
-  }
-
-  const where = { sessionId: own.sessionId, id: { in: ids } };
-  await prisma.$transaction([
-    target.kind === 'paidNoShow'
-      ? prisma.attendance.updateMany({
-          where: { ...where, OR: [{ holderId: { not: null } }, { paidByDeposit: true }] },
-          data: { noShow: true },
-        })
-      : prisma.attendance.updateMany({ where, data: movePatch(target) }),
-    prisma.auditLog.create({
-      data: { sessionId: own.sessionId, actorId: own.userId, action: 'attendance.move', after: { ids, target } },
-    }),
-  ]);
-  return done(own.sessionId);
+  return run(sessionId, (actor) => ops.moveEntries(prisma, actor, sessionId, ids, target));
 }
 
-export async function addExpense(
-  sessionId: string,
-  input: { category?: string; amount?: string; holderId?: string },
-): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
-  const result = parseExpenseForm(input);
-  if (!result.ok) return { error: result.error };
-  if (!(await clubHolder(own.clubId, result.data.holderId))) return { error: 'That account isn’t part of this club.' };
-
-  await prisma.$transaction([
-    prisma.expense.create({ data: { sessionId: own.sessionId, ...result.data } }),
-    prisma.auditLog.create({
-      data: { sessionId: own.sessionId, actorId: own.userId, action: 'expense.add', after: { ...result.data } },
-    }),
-  ]);
-  return done(own.sessionId);
+export async function addPlayer(sessionId: string, input: { playerId?: string; name?: string }): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.addPlayer(prisma, actor, sessionId, { playerId: input.playerId, name: input.name }));
 }
 
-export async function deleteExpense(sessionId: string, expenseId: string): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
-  const expense = await prisma.expense.findFirst({ where: { id: expenseId, sessionId: own.sessionId } });
-  if (!expense) return { error: 'That expense was already removed.' };
+export async function removeEntries(sessionId: string, ids: string[]): Promise<ActionResult> {
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return { error: 'Pick at least one player.' };
+  return run(sessionId, (actor) => ops.removeEntries(prisma, actor, sessionId, ids));
+}
 
-  await prisma.$transaction([
-    prisma.expense.delete({ where: { id: expense.id } }),
-    prisma.auditLog.create({
-      data: {
-        sessionId: own.sessionId,
-        actorId: own.userId,
-        action: 'expense.delete',
-        before: { category: expense.category, amount: expense.amount, holderId: expense.holderId },
-      },
-    }),
-  ]);
-  return done(own.sessionId);
+export async function renamePlayer(sessionId: string, playerId: string, name: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.renamePlayer(prisma, actor, String(playerId), String(name ?? ''), sessionId));
+}
+
+export async function pasteAgain(sessionId: string, text: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.repaste(prisma, actor, sessionId, String(text ?? '')));
+}
+
+export async function deleteSession(sessionId: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.deleteSession(prisma, actor, sessionId));
+}
+
+export async function restoreSession(sessionId: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.restoreSession(prisma, actor, sessionId));
 }
 
 export async function setSessionStatus(sessionId: string, status: 'OPEN' | 'CLOSED'): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
   if (status !== 'OPEN' && status !== 'CLOSED') return { error: 'Unknown status.' };
-  await prisma.$transaction([
-    prisma.session.update({ where: { id: own.sessionId }, data: { status } }),
-    prisma.auditLog.create({
-      data: { sessionId: own.sessionId, actorId: own.userId, action: status === 'CLOSED' ? 'session.close' : 'session.reopen' },
-    }),
-  ]);
-  return done(own.sessionId);
+  return run(sessionId, (actor) => ops.setStatus(prisma, actor, sessionId, status));
 }
 
-export async function addTopup(
-  sessionId: string,
-  input: { playerId?: string; amount?: string; holderId?: string },
-): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
+export async function addExpense(sessionId: string, input: { category?: string; amount?: string }): Promise<ActionResult> {
+  const result = parseExpenseForm(input);
+  if (!result.ok) return { error: result.error };
+  return run(sessionId, (actor) => ops.addExpense(prisma, actor, sessionId, result.data));
+}
+
+export async function deleteExpense(sessionId: string, expenseId: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => ops.deleteExpense(prisma, actor, sessionId, String(expenseId)));
+}
+
+/** Old-style deposit top-up; replaced by Other money in the next step. */
+export async function addTopup(sessionId: string, input: { playerId?: string; amount?: string; holderId?: string }): Promise<ActionResult> {
   const amount = parseRupiah(input.amount ?? '');
   if (amount === null || amount === 0) return { error: 'Enter the top-up amount, like 90000.' };
   if (amount > MAX_AMOUNT) return { error: 'That amount looks too large.' };
-  if (!(await clubHolder(own.clubId, input.holderId ?? ''))) return { error: 'Pick who received the money.' };
-  const player = await prisma.player.findFirst({ where: { id: input.playerId ?? '', clubId: own.clubId }, select: { id: true } });
-  if (!player) return { error: 'That player isn’t part of this club.' };
-
-  const data = { playerId: player.id, holderId: input.holderId!, amount, sessionId: own.sessionId };
-  await prisma.$transaction([
-    prisma.depositTopup.create({ data }),
-    prisma.auditLog.create({ data: { sessionId: own.sessionId, actorId: own.userId, action: 'deposit.topup', after: data } }),
-  ]);
-
-  // Paying for several weeks, today included: if they're still unsorted and it now covers today, today comes from the deposit.
-  const entry = await prisma.attendance.findFirst({
-    where: { sessionId: own.sessionId, playerId: player.id },
-    select: { id: true, playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true },
-  });
-  if (entry && autoDepositIds([entry], await depositBalancesSql(own.clubId)).length > 0) {
+  return run(sessionId, async (actor) => {
+    const holder = await prisma.holder.findFirst({ where: { id: input.holderId ?? '', clubId: actor.clubId } });
+    if (!holder) throw new ops.OpError('Pick who received the money.');
+    const player = await prisma.player.findFirst({ where: { id: input.playerId ?? '', clubId: actor.clubId }, select: { id: true } });
+    if (!player) throw new ops.OpError('That player isn’t part of this club.');
+    const data = { playerId: player.id, holderId: holder.id, amount, sessionId };
     await prisma.$transaction([
-      prisma.attendance.update({ where: { id: entry.id }, data: movePatch({ kind: 'deposit' }) }),
-      prisma.auditLog.create({
-        data: { sessionId: own.sessionId, actorId: own.userId, action: 'attendance.move', after: { ids: [entry.id], target: { kind: 'deposit' }, auto: true } },
-      }),
+      prisma.depositTopup.create({ data }),
+      prisma.auditLog.create({ data: { clubId: actor.clubId, sessionId, actorId: actor.userId, action: 'deposit.topup', after: data } }),
     ]);
-  }
-  return done(own.sessionId);
+    return {};
+  });
 }
 
 export async function deleteTopup(sessionId: string, topupId: string): Promise<ActionResult> {
-  const own = await ownedSession(sessionId);
-  const topup = await prisma.depositTopup.findFirst({ where: { id: topupId, sessionId: own.sessionId } });
-  if (!topup) return { error: 'That top-up was already removed.' };
-  await prisma.$transaction([
-    prisma.depositTopup.delete({ where: { id: topup.id } }),
-    prisma.auditLog.create({
-      data: {
-        sessionId: own.sessionId,
-        actorId: own.userId,
-        action: 'deposit.topup.delete',
-        before: { playerId: topup.playerId, holderId: topup.holderId, amount: topup.amount },
-      },
-    }),
-  ]);
-  return done(own.sessionId);
+  return run(sessionId, async (actor) => {
+    const topup = await prisma.depositTopup.findFirst({ where: { id: topupId, sessionId, player: { clubId: actor.clubId } } });
+    if (!topup) throw new ops.OpError('That top-up was already removed.');
+    await prisma.$transaction([
+      prisma.depositTopup.delete({ where: { id: topup.id } }),
+      prisma.auditLog.create({
+        data: { clubId: actor.clubId, sessionId, actorId: actor.userId, action: 'deposit.topup.delete', before: { playerId: topup.playerId, amount: topup.amount } },
+      }),
+    ]);
+    return {};
+  });
 }

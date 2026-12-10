@@ -13,12 +13,15 @@ import { summarizeSession } from '../../money.ts';
 import { formatDay, formatRupiah } from '../../lib/format.ts';
 import { SignIn } from '../SignIn.tsx';
 import { InviteOrganizer } from '../InviteOrganizer.tsx';
+import { UndoFromLink } from '../UndoFromLink.tsx';
+import { RecentlyDeleted } from '../RecentlyDeleted.tsx';
+import { recentlyDeleted } from '../../lib/deleted.ts';
 
 async function loadHome(userId: string) {
   const club = await currentClub(userId);
   if (!club) redirect('/setup');
 
-  const [balance, deposits, players, outflows, organizers, sessions] = await Promise.all([
+  const [balance, deposits, players, outflows, organizers, sessions, deleted] = await Promise.all([
     clubBalanceSql(club.id),
     DEPOSITS_ENABLED ? depositBalancesSql(club.id) : ({} as Record<string, number>),
     clubPlayerCounts(club.id),
@@ -42,15 +45,17 @@ async function loadHome(userId: string) {
         adjustments: { select: { amount: true, note: true, holderId: true } },
       },
     }),
+    recentlyDeleted(prisma, club.id),
   ]);
-  return { club, balance, deposits, players, outflows, organizers, sessions };
+  return { club, balance, deposits, players, outflows, organizers, sessions, deleted };
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{ undo?: string; msg?: string; t?: string }> }) {
   const session = await auth();
   if (!session) return <SignIn />;
+  const { undo, msg, t } = await searchParams;
 
-  const { club, balance, deposits, players, outflows, organizers, sessions } = await timed('Home', () => loadHome(session.user.id));
+  const { club, balance, deposits, players, outflows, organizers, sessions, deleted } = await timed('Home', () => loadHome(session.user.id));
 
   // Owner first, then by name.
   organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
@@ -227,7 +232,11 @@ export default async function Home() {
         <InviteOrganizer clubName={club.name} />
       </section>
 
+      <RecentlyDeleted sessions={deleted} />
+
       <div className="spacer" />
+
+      {undo && msg && <UndoFromLink auditId={undo} summary={msg} at={Number(t) || 0} />}
 
       <form
         action={async () => {

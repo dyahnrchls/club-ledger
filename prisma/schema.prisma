@@ -37,6 +37,7 @@ model User {
   googleId   String           @unique
   clubs      ClubOrganizer[]
   auditLogs  AuditLog[]
+  depositCorrections DepositCorrection[]
   createdAt  DateTime         @default(now())
 }
 
@@ -99,6 +100,7 @@ model Player {
   aliases       PlayerAlias[]
   attendance    Attendance[]   @relation("attended")
   topups        DepositTopup[]
+  depositCorrections DepositCorrection[]
   guests        Attendance[]   @relation("broughtBy")
   createdAt     DateTime       @default(now())
 
@@ -178,6 +180,22 @@ model DepositTopup {
   player    Player   @relation(fields: [playerId], references: [id])
   holder    Holder   @relation(fields: [holderId], references: [id])
   session   Session? @relation(fields: [sessionId], references: [id])
+
+  @@index([playerId])
+}
+
+/// "Correct balance" on a player's deposit: one signed line that changes only the deposit,
+/// never the club's money or old sessions (e.g. the old notes were off by one week).
+model DepositCorrection {
+  id       String   @id @default(cuid())
+  playerId String
+  /// Signed: + gives the player credit, − takes it away.
+  amount   Int
+  note     String
+  at       DateTime @default(now())
+  actorId  String
+  player   Player   @relation(fields: [playerId], references: [id])
+  actor    User     @relation(fields: [actorId], references: [id])
 
   @@index([playerId])
 }

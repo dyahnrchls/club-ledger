@@ -103,6 +103,13 @@ async function seed(db: Db) {
       { playerId: 'stranger', holderId: 'x', amount: 60_000 },
     ],
   });
+  await db.depositCorrection.createMany({
+    data: [
+      { playerId: 'rio', amount: -15_000, note: 'Checked with Rio', actorId: 'u' },
+      { playerId: 'nabila', amount: 30_000, note: 'Paid ahead, never written down', actorId: 'u' },
+      { playerId: 'stranger', amount: 5_000, note: 'other club', actorId: 'u' },
+    ],
+  });
   await db.transfer.createMany({
     data: [
       { fromId: 'andi', toId: 'sinta', amount: 100_000 },
@@ -133,7 +140,8 @@ describe('SQL sums match src/money.ts', () => {
   it('deposit balances equal depositBalances()', async () => {
     const expected = depositBalances(await clubLedger(CLUB, db));
     expect(await depositBalancesSql(CLUB, db)).toEqual(expected);
-    expect(expected).toEqual({ rio: 60_000, tia: 40_000 });
+    // Rio: 120k − 30k − 30k (the deleted session's use is given back) − 15k correction. Nabila: a correction only.
+    expect(expected).toEqual({ rio: 45_000, tia: 40_000, nabila: 30_000 });
   });
 
   it('player counts equal playerStats()', async () => {

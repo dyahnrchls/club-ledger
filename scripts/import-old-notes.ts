@@ -6,11 +6,16 @@
  *
  * The config (see src/lib/legacyImport.ts, LegacyConfig) says which list heading is which account,
  * how unheaded lists are read, and the players' names. Prices and court cost come from the club.
+ *
+ * Lines with a big amount (2× the player's price or more) or a note about a deposit are never
+ * guessed: the report lists them, and you answer each in the config's "paymentChoices"
+ * ("topup", "topup+today" or "payment"). --write refuses while any is unanswered.
  */
 import { readFileSync } from 'node:fs';
 import { PrismaClient } from '@prisma/client';
 import { parseLegacyNotes } from '../src/parse/legacyNotes.ts';
-import { planLegacyImport, type LegacyConfig } from '../src/lib/legacyImport.ts';
+import { pendingLines, planLedger, planLegacyImport, type LegacyConfig } from '../src/lib/legacyImport.ts';
+import { depositBalances } from '../src/money.ts';
 
 const [notesFile = 'data/old-notes.txt', configFile = 'data/old-notes-config.json'] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const write = process.argv.includes('--write');
@@ -54,9 +59,33 @@ for (const s of plan.skipped) console.log(`${s.date}  skipped: ${s.reason}`);
 const members = plan.players.filter((p) => p.type === 'MEMBER').map((p) => p.name);
 console.log(`\n${plan.sessions.length} sessions, ${plan.players.length} players (${members.length} members: ${members.join(', ')})`);
 
+// ---- Lines that need your answer ----
+if (plan.flagged.length) {
+  const deposits = depositBalances(planLedger(plan));
+  console.log(`\nBig amounts and deposit notes (${plan.flagged.length}):`);
+  for (const f of plan.flagged) {
+    const why = f.reason === 'amount' ? `${f.amount! / f.price}× the ${k(f.price)} price` : 'note mentions a deposit';
+    const answer = f.choice ? `→ ${f.choice}` : `NEEDS AN ANSWER${f.suggested ? ` (likely ${f.suggested})` : ''}`;
+    console.log(`  ${f.date}  "${f.line}"  ${why}  ${answer}`);
+  }
+  const shown = [...new Set(plan.flagged.filter((f) => f.choice).map((f) => f.player))];
+  if (shown.length) console.log(`  Deposits after import: ${shown.map((p) => `${p} ${k(deposits[p] ?? 0)}`).join(', ')}`);
+}
+for (const u of plan.unusedChoices) console.log(`  paymentChoices ${u.date} "${u.line}" matches no flagged line: check the spelling`);
+
+const pending = pendingLines(plan);
+if (pending.length) {
+  const snippet: Record<string, Record<string, string>> = {};
+  for (const f of pending) (snippet[f.date] ??= {})[f.line] = f.suggested ?? 'topup | topup+today | payment';
+  console.log(`\n${pending.length} line${pending.length > 1 ? 's' : ''} left out until answered. Add to ${configFile}:`);
+  console.log(JSON.stringify({ paymentChoices: snippet }, null, 2));
+}
+
 // ---- Write ----
 if (!write) {
   console.log('\nNothing saved. Add --write to save.');
+} else if (pending.length) {
+  throw new Error(`Answer the ${pending.length} flagged line${pending.length > 1 ? 's' : ''} above first. Nothing saved.`);
 } else {
   const existing = await prisma.session.count({ where: { clubId: club.id, date: { in: plan.sessions.map((s) => new Date(`${s.date}T00:00:00Z`)) } } });
   if (existing > 0) throw new Error(`${existing} of these dates already have a session. Nothing saved.`);

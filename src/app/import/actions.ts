@@ -8,6 +8,9 @@ import { clubPlayers } from '../../lib/clubPlayers.ts';
 import { formatDay } from '../../lib/format.ts';
 import { buildImport, resolveImport, type Answers } from '../../lib/importPlan.ts';
 import { priceFor } from '../../money.ts';
+import { DEPOSITS_ENABLED } from '../../lib/features.ts';
+import { depositBalancesSql } from '../../lib/ledger.ts';
+import { autoDepositIds } from '../../lib/sort.ts';
 import { parseReclub } from '../../parse/reclub.ts';
 
 export interface ImportState {
@@ -54,6 +57,8 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
     (await prisma.holder.findFirst({ where: { clubId: club.id, NOT: { name: 'Cash' } }, orderBy: { name: 'asc' } })) ??
     (await prisma.holder.findFirst({ where: { clubId: club.id } }));
   const byId = new Map(players.map((p) => [p.id, p]));
+  // Anyone whose deposit covers today goes straight to "Paid by deposit"; the rest start unsorted.
+  const deposits = DEPOSITS_ENABLED ? await depositBalancesSql(club.id) : {};
   let sessionId: string;
 
   try {
@@ -77,6 +82,20 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
           }
         }
 
+        const fromDeposit = new Set(
+          autoDepositIds(
+            result.rows.map((row) => ({
+              id: String(row.index),
+              playerId: ids[row.index]!,
+              amount: amounts[row.index]!,
+              holderId: null,
+              paidByDeposit: false,
+              noShow: false,
+            })),
+            deposits,
+          ).map(Number),
+        );
+
         const created = await tx.session.create({
           data: {
             clubId: club.id,
@@ -85,7 +104,11 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             venue: parsed.venue,
             createdById: session.user.id,
             attendance: {
-              create: result.rows.map((row) => ({ playerId: ids[row.index]!, amount: amounts[row.index]! })),
+              create: result.rows.map((row) => ({
+                playerId: ids[row.index]!,
+                amount: amounts[row.index]!,
+                paidByDeposit: fromDeposit.has(row.index),
+              })),
             },
             expenses:
               courtPayer && club.gorCost > 0
@@ -100,7 +123,7 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             sessionId: created.id,
             actorId: session.user.id,
             action: 'session.import',
-            after: { title: parsed.title, players: result.rows.length },
+            after: { title: parsed.title, players: result.rows.length, paidByDeposit: fromDeposit.size },
           },
         });
         return created.id;

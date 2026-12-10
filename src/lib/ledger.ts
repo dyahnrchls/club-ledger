@@ -7,7 +7,7 @@ import { balanceFromTotals, depositsFromTotals, type ClubBalance, type LedgerEve
  * Loads everything: the pages use the sums below instead. Kept as the reference they are tested against.
  */
 export async function clubLedger(clubId: string, db: Db = prisma): Promise<LedgerEvent[]> {
-  const [sessions, topups, transfers, outflows, adjustments] = await Promise.all([
+  const [sessions, topups, transfers, outflows, adjustments, corrections] = await Promise.all([
     db.session.findMany({
       where: { clubId, deletedAt: null },
       select: {
@@ -22,6 +22,7 @@ export async function clubLedger(clubId: string, db: Db = prisma): Promise<Ledge
     db.transfer.findMany({ where: { from: { clubId } } }),
     db.outflow.findMany({ where: { holder: { clubId } } }),
     db.adjustment.findMany({ where: { holder: { clubId }, sessionId: null } }),
+    db.depositCorrection.findMany({ where: { player: { clubId } } }),
   ]);
 
   return [
@@ -33,6 +34,7 @@ export async function clubLedger(clubId: string, db: Db = prisma): Promise<Ledge
     ...transfers.map((t): LedgerEvent => ({ kind: 'TRANSFER', from: t.fromId, to: t.toId, amount: t.amount })),
     ...outflows.map((o): LedgerEvent => ({ kind: 'OUTFLOW', from: o.holderId, amount: o.amount, note: o.note })),
     ...adjustments.map((a): LedgerEvent => ({ kind: 'ADJUSTMENT', holder: a.holderId, amount: a.amount, note: a.note })),
+    ...corrections.map((c): LedgerEvent => ({ kind: 'DEPOSIT_CORRECTION', playerId: c.playerId, amount: c.amount, note: c.note })),
   ];
 }
 
@@ -74,9 +76,10 @@ export async function clubBalanceSql(clubId: string, db: Db = prisma): Promise<C
 
 /** depositBalances(clubLedger(clubId)), added up by the database. */
 export async function depositBalancesSql(clubId: string, db: Db = prisma): Promise<Record<string, number>> {
-  const [topups, used] = await Promise.all([
+  const [topups, used, corrections] = await Promise.all([
     db.depositTopup.groupBy({ by: ['playerId'], where: { player: { clubId } }, _sum: { amount: true } }),
     db.attendance.groupBy({ by: ['playerId'], where: { session: liveSession(clubId), paidByDeposit: true }, _sum: { amount: true } }),
+    db.depositCorrection.groupBy({ by: ['playerId'], where: { player: { clubId } }, _sum: { amount: true } }),
   ]);
-  return depositsFromTotals(sums(topups, 'playerId'), sums(used, 'playerId'));
+  return depositsFromTotals(sums(topups, 'playerId'), sums(used, 'playerId'), sums(corrections, 'playerId'));
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyMove,
+  autoDepositIds,
   canMarkPaidNoShow,
   groupEntries,
   isMoveTarget,
@@ -137,5 +138,24 @@ describe('deposits', () => {
     ]);
     expect(isMoveTarget({ kind: 'deposit' })).toBe(true);
     expect(groupEntries(moved, holders).deposit.map((e) => e.name)).toEqual(['Dina', 'rio', 'Tono']);
+  });
+});
+
+describe('autoDepositIds', () => {
+  it('moves only unsorted players whose deposit covers today', () => {
+    const entries = [
+      entry('1', 'Rio'), // 90k: enough
+      entry('2', 'Sari'), // 20k: not enough for 30k, stays unsorted
+      entry('3', 'Tia', { holderId: 'h-andi' }), // already paid someone
+      entry('4', 'Budi', { noShow: true }), // didn't come
+      entry('5', 'Nabila'), // no deposit
+    ];
+    const deposits = { 'p-1': 90_000, 'p-2': 20_000, 'p-3': 90_000, 'p-4': 90_000 };
+    expect(autoDepositIds(entries, deposits)).toEqual(['1']);
+  });
+
+  it('an exact balance is enough', () => {
+    expect(autoDepositIds([entry('1', 'Rio')], { 'p-1': 30_000 })).toEqual(['1']);
+    expect(autoDepositIds([entry('1', 'Rio')], { 'p-1': 29_999 })).toEqual([]);
   });
 });

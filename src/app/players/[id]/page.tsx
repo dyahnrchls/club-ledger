@@ -11,6 +11,9 @@ import { monthlyAttendance, playerStats, usualHolder } from '../../../attendance
 import { DEPOSIT } from '../../../money.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { PlayerActions } from './PlayerActions.tsx';
+import { DepositSection } from './DepositSection.tsx';
+import { depositHistory } from '../../../lib/deposit.ts';
+import { DEPOSITS_ENABLED } from '../../../lib/features.ts';
 
 export const metadata = { title: 'Player · Club Ledger' };
 
@@ -24,10 +27,10 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const session = await auth();
   if (!session) redirect('/');
-  const { club, player, rows, players, holders } = await timed('Player', async () => {
+  const { club, player, rows, players, holders, topups, corrections, imported } = await timed('Player', async () => {
     const club = await currentClub(session.user.id);
     if (!club) redirect('/setup');
-    const [player, rows, players, holders] = await Promise.all([
+    const [player, rows, players, holders, topups, corrections, imported] = await Promise.all([
       prisma.player.findFirst({ where: { id, clubId: club.id }, include: { aliases: { select: { alias: true } } } }),
       // Every session held (for streaks and months), with only this player's entry.
       prisma.session.findMany({
@@ -40,8 +43,24 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
       }),
       clubPlayerCounts(club.id),
       prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+      DEPOSITS_ENABLED
+        ? prisma.depositTopup.findMany({
+            where: { playerId: id, player: { clubId: club.id } },
+            select: { id: true, amount: true, holderId: true, paidAt: true, sessionId: true, session: { select: { date: true } } },
+          })
+        : [],
+      DEPOSITS_ENABLED
+        ? prisma.depositCorrection.findMany({
+            where: { playerId: id, player: { clubId: club.id } },
+            select: { id: true, amount: true, note: true, at: true, actor: { select: { name: true } } },
+          })
+        : [],
+      // Sessions brought in from the old notes: their deposit lines are marked "imported".
+      DEPOSITS_ENABLED
+        ? prisma.auditLog.findMany({ where: { action: 'session.import.legacy', session: { clubId: club.id } }, select: { sessionId: true } })
+        : [],
     ]);
-    return { club, player, rows, players, holders };
+    return { club, player, rows, players, holders, topups, corrections, imported };
   });
   if (!player) notFound();
   const aliases = player.aliases;
@@ -55,6 +74,26 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
   const maxHeld = Math.max(1, ...months.map((m) => m.held));
   const heldSince = sessions.filter((x) => !x.deletedAt && s.firstSeen && x.date >= s.firstSeen).length;
   const streakStart = s.streak > 0 ? sessions.filter((x) => !x.deletedAt).sort((a, b) => b.date.localeCompare(a.date))[s.streak - 1]?.date : null;
+
+  const importedIds = new Set(imported.map((a) => a.sessionId));
+  const deposit = depositHistory({
+    topups: topups.map((t) => ({
+      id: t.id,
+      // A top-up taken at a session is dated by that session, not by when it was typed in.
+      date: (t.session?.date ?? t.paidAt).toISOString(),
+      amount: t.amount,
+      holderId: t.holderId,
+      imported: t.sessionId !== null && importedIds.has(t.sessionId),
+    })),
+    uses: rows.flatMap((r) =>
+      r.attendance
+        .filter((a) => a.paidByDeposit)
+        .map((a) => ({ sessionId: r.id, date: r.date.toISOString(), amount: a.amount, noShow: a.noShow, imported: importedIds.has(r.id) })),
+    ),
+    corrections: corrections.map((c) => ({ id: c.id, date: c.at.toISOString(), amount: c.amount, note: c.note, by: c.actor.name })),
+  });
+  // Organizers' accounts first, Cash last, as on the Sort screen.
+  const holderChoices = [...holders].sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
 
   const recent = sessions
     .filter((x) => !x.deletedAt && x.entries.some((e) => e.playerId === id))
@@ -157,6 +196,18 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
             ))}
           </div>
         </section>
+      )}
+
+      {DEPOSITS_ENABLED && (
+        <DepositSection
+          playerId={player.id}
+          name={player.name}
+          price={price}
+          balance={deposit.balance}
+          lines={deposit.lines}
+          holders={holderChoices}
+          usualHolderId={usual}
+        />
       )}
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

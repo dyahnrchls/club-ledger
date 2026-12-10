@@ -135,6 +135,8 @@ export function summarizeSession(session: Session): SessionSummary {
 export type LedgerEvent =
   | { kind: 'SESSION'; session: Session }
   | { kind: 'DEPOSIT_TOPUP'; playerId: string; amount: number; paidTo: HolderId }
+  /** "Correct balance": changes only the player's deposit (signed), never the club's money. */
+  | { kind: 'DEPOSIT_CORRECTION'; playerId: string; amount: number; note: string }
   /** Moving money between holders (e.g. the kas goes over 2jt and moves to another organizer). Total doesn't change. */
   | { kind: 'TRANSFER'; from: HolderId; to: HolderId; amount: number }
   /** Money leaving the club ("uang keluar"). */
@@ -182,6 +184,9 @@ export function clubBalance(events: LedgerEvent[]): ClubBalance {
         assertSigned(ev.amount);
         add(ev.holder, ev.amount);
         break;
+      case 'DEPOSIT_CORRECTION':
+        assertSigned(ev.amount); // no money moved: the deposit only
+        break;
     }
   }
 
@@ -196,7 +201,7 @@ export function depositBalances(events: LedgerEvent[]): Record<string, number> {
     balances[playerId] = (balances[playerId] ?? 0) + n;
   };
   for (const ev of events.filter(isLive)) {
-    if (ev.kind === 'DEPOSIT_TOPUP') add(ev.playerId, ev.amount);
+    if (ev.kind === 'DEPOSIT_TOPUP' || ev.kind === 'DEPOSIT_CORRECTION') add(ev.playerId, ev.amount);
     if (ev.kind === 'SESSION') {
       for (const e of ev.session.entries) if (e.paidTo === DEPOSIT) add(e.playerId, -e.amount);
     }
@@ -204,11 +209,11 @@ export function depositBalances(events: LedgerEvent[]): Record<string, number> {
   return balances;
 }
 
-/** Top-ups minus sessions paid from the deposit (deleted sessions give it back). */
+/** Top-ups and corrections minus sessions paid from the deposit (deleted sessions give it back). */
 export function depositBalance(playerId: string, events: LedgerEvent[]): number {
   let balance = 0;
   for (const ev of events.filter(isLive)) {
-    if (ev.kind === 'DEPOSIT_TOPUP' && ev.playerId === playerId) balance += ev.amount;
+    if ((ev.kind === 'DEPOSIT_TOPUP' || ev.kind === 'DEPOSIT_CORRECTION') && ev.playerId === playerId) balance += ev.amount;
     if (ev.kind === 'SESSION') {
       for (const e of ev.session.entries) {
         if (e.playerId === playerId && e.paidTo === DEPOSIT) balance -= e.amount;
@@ -250,9 +255,19 @@ export function balanceFromTotals(t: HolderTotals): ClubBalance {
   return { total, byHolder };
 }
 
-/** The same as depositBalances(), from per-player sums of top-ups and sessions paid from the deposit. */
-export function depositsFromTotals(topups: Record<string, number>, used: Record<string, number>): Record<string, number> {
+/** The same as depositBalances(), from per-player sums of top-ups, corrections and sessions paid from the deposit. */
+export function depositsFromTotals(
+  topups: Record<string, number>,
+  used: Record<string, number>,
+  corrections: Record<string, number> = {},
+): Record<string, number> {
   const balances: Record<string, number> = { ...topups };
+  for (const [p, n] of Object.entries(corrections)) balances[p] = (balances[p] ?? 0) + n;
   for (const [p, n] of Object.entries(used)) balances[p] = (balances[p] ?? 0) - n;
   return balances;
+}
+
+/** How many more sessions a deposit pays for at this price. */
+export function sessionsLeft(balance: number, price: number): number {
+  return price > 0 && balance > 0 ? Math.floor(balance / price) : 0;
 }

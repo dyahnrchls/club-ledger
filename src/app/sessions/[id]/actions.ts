@@ -6,7 +6,8 @@ import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
 import { MAX_AMOUNT, parseRupiah } from '../../../lib/clubForm.ts';
 import { parseExpenseForm } from '../../../lib/expenseForm.ts';
-import { isMoveTarget, movePatch } from '../../../lib/sort.ts';
+import { depositBalancesSql } from '../../../lib/ledger.ts';
+import { autoDepositIds, isMoveTarget, movePatch } from '../../../lib/sort.ts';
 
 export interface ActionResult {
   error?: string;
@@ -127,6 +128,20 @@ export async function addTopup(
     prisma.depositTopup.create({ data }),
     prisma.auditLog.create({ data: { sessionId: own.sessionId, actorId: own.userId, action: 'deposit.topup', after: data } }),
   ]);
+
+  // Paying for several weeks, today included: if they're still unsorted and it now covers today, today comes from the deposit.
+  const entry = await prisma.attendance.findFirst({
+    where: { sessionId: own.sessionId, playerId: player.id },
+    select: { id: true, playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true },
+  });
+  if (entry && autoDepositIds([entry], await depositBalancesSql(own.clubId)).length > 0) {
+    await prisma.$transaction([
+      prisma.attendance.update({ where: { id: entry.id }, data: movePatch({ kind: 'deposit' }) }),
+      prisma.auditLog.create({
+        data: { sessionId: own.sessionId, actorId: own.userId, action: 'attendance.move', after: { ids: [entry.id], target: { kind: 'deposit' }, auto: true } },
+      }),
+    ]);
+  }
   return done(own.sessionId);
 }
 

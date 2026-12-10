@@ -15,6 +15,7 @@ import {
 } from '../../../lib/sort.ts';
 import { summarizeSession } from '../../../money.ts';
 import { DEPOSITS_ENABLED } from '../../../lib/features.ts';
+import { TopupForm } from '../../TopupForm.tsx';
 
 export interface ExpenseRow {
   id: string;
@@ -262,8 +263,16 @@ export function SortBoard({ sessionId, date, status, holders, entries, expenses,
       <div className="footer-bar">
         {topupFor ? (
           <TopupForm
-            entry={topupFor}
+            name={topupFor.name}
+            price={topupFor.amount}
+            balance={depositOf(topupFor)}
             holders={holders}
+            defaultHolderId={topupFor.holderId}
+            hint={
+              !isPaid(topupFor) && !topupFor.noShow
+                ? `Paying for several weeks, today included? Put it all here: today’s ${formatK(topupFor.amount)} then comes from the deposit.`
+                : `Today’s ${formatK(topupFor.amount)} is already sorted, so this all goes into the deposit.`
+            }
             pending={pending}
             onCancel={() => setTopupFor(null)}
             onSubmit={(input) =>
@@ -378,69 +387,6 @@ function DepositBadge({ balance }: { balance: number }) {
       Dep {balance < 0 ? '−' : ''}
       {formatK(Math.abs(balance))}
     </span>
-  );
-}
-
-function TopupForm({
-  entry,
-  holders,
-  pending,
-  onCancel,
-  onSubmit,
-}: {
-  entry: SortEntry;
-  holders: HolderRef[];
-  pending: boolean;
-  onCancel: () => void;
-  onSubmit: (input: { amount: string; holderId: string }) => void;
-}) {
-  const [amount, setAmount] = useState('');
-  const [holderId, setHolderId] = useState(entry.holderId ?? holders[0]?.id ?? '');
-  return (
-    <form
-      className="form"
-      style={{ gap: 10 }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSubmit({ amount, holderId });
-      }}
-    >
-      <div className="display h-section">Top up {entry.name}’s deposit</div>
-      <div className="small" style={{ marginTop: -6 }}>
-        Only the extra paid in advance. Today’s {formatK(entry.amount)} is sorted as usual.
-      </div>
-      <div className="grid-2">
-        <div className="field">
-          <label htmlFor="t-amount">Amount</label>
-          <div className="input-wrap">
-            <span className="prefix" aria-hidden="true">
-              Rp
-            </span>
-            <input id="t-amount" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} autoComplete="off" autoFocus />
-          </div>
-        </div>
-        <div className="field">
-          <label htmlFor="t-holder">Paid to</label>
-          <div className="input-wrap">
-            <select id="t-holder" value={holderId} onChange={(e) => setHolderId(e.target.value)}>
-              {holders.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-      <div className="grid-2">
-        <button type="button" className="btn btn-ghost" onClick={onCancel}>
-          Cancel
-        </button>
-        <button type="submit" className="btn btn-primary btn-small" disabled={pending}>
-          Add top-up
-        </button>
-      </div>
-    </form>
   );
 }
 

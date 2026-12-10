@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseLegacyNotes } from '../src/parse/legacyNotes.ts';
-import { planLegacyImport, playerName, type LegacyConfig } from '../src/lib/legacyImport.ts';
+import {
+  pendingLines, planLedger, planLegacyImport, playerName, type LegacyConfig, type PaymentChoice,
+} from '../src/lib/legacyImport.ts';
+import { clubBalance, depositBalance } from '../src/money.ts';
 
 const notes = `
 Basket, 5 Desember 2026
@@ -66,6 +69,7 @@ const config: LegacyConfig = {
   courtCost: 110_000,
   courtHolder: 'Sinta · transfer',
   skipAfter: '2026-12-10',
+  paymentChoices: { '2026-12-05': { 'rio 120k': 'topup' }, '2026-11-28': { 'rio 60k': 'topup' } },
 };
 
 const plan = planLegacyImport(parseLegacyNotes(notes, { holders: ['andi', 'sinta'] }), config);
@@ -131,20 +135,77 @@ describe('planLegacyImport', () => {
     expect(nov28.notes.join('\n')).toMatch(/without a heading counted as Sinta · transfer/);
   });
 
-  it('splits a single big payment into today’s fee and a top-up', () => {
-    const one = planLegacyImport(
-      parseLegacyNotes('Basket, 7 November 2026\nsudah bayar by deposit\n1. rio\nandi\n1. hendra\nBasket, 14 November 2026\nandi\n1. rio 90k', { holders: ['andi'] }),
-      { ...config, courtCost: 0, unknownByDate: { '2026-11-07': 'unpaid' } },
-    );
-    const nov14 = one.sessions.find((s) => s.date === '2026-11-14')!;
-    expect(nov14.entries).toEqual([{ player: 'Rio', amount: 30_000, holder: 'Andi · transfer', deposit: false, noShow: false }]);
-    expect(nov14.topups).toEqual([{ player: 'Rio', holder: 'Andi · transfer', amount: 60_000 }]);
-    expect(nov14.expenses).toEqual([]);
-  });
-
   it('refuses a list it has no account for', () => {
     expect(() => planLegacyImport(parseLegacyNotes(notes, { holders: ['andi', 'sinta'] }), { ...config, holders: { andi: 'A' } })).toThrow(
       /no account set/,
     );
+  });
+});
+
+describe('big amounts and deposit notes', () => {
+  // Rio (Reclub, 30k) pays 120k: 4× the price. Tia writes "buat deposit" next to an ordinary 30k.
+  const week = 'Basket, 7 November 2026\nandi\n1. hendra\n2. rio 120k\n3. tia 30 (buat deposit)\n4. bagas 45k';
+  const base: LegacyConfig = { ...config, courtCost: 0, paymentChoices: undefined };
+  const planWith = (choices: Record<string, PaymentChoice> = {}) =>
+    planLegacyImport(parseLegacyNotes(week, { holders: ['andi'] }), { ...base, paymentChoices: { '2026-11-07': choices } });
+  const andi = 'Andi · transfer';
+
+  it('flags 2× the price or more and deposit notes, and leaves them out until answered', () => {
+    const plan = planWith();
+    expect(plan.flagged).toEqual([
+      { date: '2026-11-07', line: 'rio 120k', player: 'Rio', amount: 120_000, price: 30_000, reason: 'amount', choice: null, suggested: null },
+      { date: '2026-11-07', line: 'tia 30 (buat deposit)', player: 'Tia', amount: 30_000, price: 30_000, reason: 'note', choice: null, suggested: 'topup+today' },
+    ]);
+    expect(pendingLines(plan)).toHaveLength(2);
+    // Bagas's 45k is under 2× and not a deposit user: an ordinary payment, as before.
+    expect(plan.sessions[0]!.entries.map((e) => [e.player, e.amount])).toEqual([['Hendra', 30_000], ['Bagas', 45_000]]);
+    expect(plan.sessions[0]!.topups).toEqual([]);
+  });
+
+  it('top-up: the whole amount goes into the deposit and Rio isn’t counted as playing', () => {
+    const plan = planWith({ 'rio 120k': 'topup' });
+    const s = plan.sessions[0]!;
+    expect(s.entries.find((e) => e.player === 'Rio')).toBeUndefined();
+    expect(s.topups).toEqual([{ player: 'Rio', holder: andi, amount: 120_000 }]);
+    const events = planLedger(plan);
+    expect(depositBalance('Rio', events)).toBe(120_000);
+    expect(clubBalance(events).byHolder[andi]).toBe(30_000 + 45_000 + 120_000);
+    expect(pendingLines(plan).map((f) => f.player)).toEqual(['Tia']);
+  });
+
+  it('top-up + today’s payment: 30k for today, 90k into the deposit', () => {
+    const plan = planWith({ 'rio 120k': 'topup+today' });
+    const s = plan.sessions[0]!;
+    expect(s.entries.find((e) => e.player === 'Rio')).toEqual({ player: 'Rio', amount: 30_000, holder: andi, deposit: false, noShow: false });
+    expect(s.topups).toEqual([{ player: 'Rio', holder: andi, amount: 90_000 }]);
+    const events = planLedger(plan);
+    expect(depositBalance('Rio', events)).toBe(90_000);
+    expect(clubBalance(events).byHolder[andi]).toBe(30_000 + 45_000 + 120_000);
+  });
+
+  it('normal payment: 120k for today, no deposit', () => {
+    const plan = planWith({ 'rio 120k': 'payment', 'tia 30 (buat deposit)': 'payment' });
+    const s = plan.sessions[0]!;
+    expect(s.entries.find((e) => e.player === 'Rio')).toEqual({ player: 'Rio', amount: 120_000, holder: andi, deposit: false, noShow: false });
+    expect(s.entries.find((e) => e.player === 'Tia')).toMatchObject({ amount: 30_000, holder: andi });
+    expect(s.topups).toEqual([]);
+    expect(depositBalance('Rio', planLedger(plan))).toBe(0);
+    expect(pendingLines(plan)).toEqual([]);
+  });
+
+  it('a normal payment stays one even after Rio paid from his deposit today', () => {
+    const plan = planLegacyImport(
+      parseLegacyNotes('Basket, 7 November 2026\nsudah bayar by deposit\n1. rio\nandi\n1. rio 60k', { holders: ['andi'] }),
+      { ...base, paymentChoices: { '2026-11-07': { 'rio 60k': 'payment' } } },
+    );
+    expect(plan.flagged[0]!.suggested).toBe('topup');
+    expect(plan.sessions[0]!.topups).toEqual([]);
+    expect(plan.sessions[0]!.entries.map((e) => [e.player, e.amount, e.deposit])).toEqual([['Rio', 30_000, true], ['Rio (2)', 60_000, false]]);
+  });
+
+  it('refuses answers that can’t be right, and reports ones that match nothing', () => {
+    expect(() => planWith({ 'rio 120k': 'deposit' as PaymentChoice })).toThrow(/use topup, topup\+today, payment/);
+    expect(() => planWith({ 'tia 30 (buat deposit)': 'topup+today' })).toThrow(/not more than today’s 30k/);
+    expect(planWith({ 'rio 12k': 'topup' }).unusedChoices).toEqual([{ date: '2026-11-07', line: 'rio 12k' }]);
   });
 });

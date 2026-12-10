@@ -121,3 +121,24 @@ export function toMoneySession(
     adjustments: adjustments.map((a) => ({ amount: a.amount, note: a.note, paidTo: a.holderId })),
   };
 }
+
+/**
+ * Entries to move to "Paid by deposit" by themselves: not sorted yet, and the player's deposit
+ * covers today's fee. Anyone without enough stays unsorted, to be sorted by hand.
+ */
+export function autoDepositIds(
+  entries: Pick<SortEntry, 'id' | 'playerId' | 'amount' | 'holderId' | 'paidByDeposit' | 'noShow'>[],
+  deposits: Record<string, number>,
+): string[] {
+  const left = { ...deposits };
+  const ids: string[] = [];
+  for (const e of entries) {
+    if (isPaid(e) || e.noShow) continue;
+    const balance = left[e.playerId] ?? 0;
+    if (e.amount > 0 && balance >= e.amount) {
+      ids.push(e.id);
+      left[e.playerId] = balance - e.amount;
+    }
+  }
+  return ids;
+}

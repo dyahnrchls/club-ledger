@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clubBalance, defaultExpenses, depositBalance, depositBalances, DEPOSIT, priceFor, summarizeSession,
+  clubBalance, defaultExpenses, depositBalance, depositBalances, DEPOSIT, priceFor, sessionsLeft, summarizeSession,
   type AttendanceEntry, type LedgerEvent, type Session,
 } from '../src/money.ts';
 
@@ -164,5 +164,55 @@ describe('adjustments', () => {
   it('must be whole rupiah', () => {
     expect(() => summarizeSession({ ...dec5, adjustments: [{ amount: 0.5, note: 'x', paidTo: 'HOLDER_A' }] })).toThrow(/whole rupiah/);
     expect(() => clubBalance([{ kind: 'ADJUSTMENT', holder: 'HOLDER_A', amount: 1.5, note: 'x' }])).toThrow(/whole rupiah/);
+  });
+});
+
+describe('deposits and the club’s money', () => {
+  // Rio pays 120k for four weeks to Holder A, then plays from the deposit.
+  const topup: LedgerEvent = { kind: 'DEPOSIT_TOPUP', playerId: 'rio', amount: 120_000, paidTo: 'HOLDER_A' };
+  const week = (id: string, rio: AttendanceEntry['paidTo'], deletedAt: string | null = null): LedgerEvent => ({
+    kind: 'SESSION',
+    session: { id, date: id, deletedAt, entries: [entry('tia', 'HOLDER_A', 20_000), entry('rio', rio, 30_000)], expenses: [] },
+  });
+
+  it('a top-up raises the club balance once, when it is paid', () => {
+    expect(clubBalance([topup]).byHolder).toEqual({ HOLDER_A: 120_000 });
+    const fourWeeks = [topup, week('w1', DEPOSIT), week('w2', DEPOSIT), week('w3', DEPOSIT), week('w4', DEPOSIT)];
+    // Only Tia's 4 × 20k is new money; Rio's weeks were counted in the 120k.
+    expect(clubBalance(fourWeeks).total).toBe(120_000 + 4 * 20_000);
+    expect(depositBalance('rio', fourWeeks)).toBe(0);
+  });
+
+  it('using the deposit doesn’t add money', () => {
+    const paidFromDeposit = summarizeSession({ id: 's', date: 's', entries: [entry('rio', DEPOSIT, 30_000)], expenses: [] });
+    expect(paidFromDeposit).toMatchObject({ collected: 0, depositUsed: 30_000, net: 0 });
+    expect(clubBalance([topup, week('w1', DEPOSIT)])).toEqual(clubBalance([topup, week('w1', null)])); // same as not paid at all
+    expect(clubBalance([topup, week('w1', DEPOSIT)]).total).toBe(clubBalance([topup, week('w1', 'HOLDER_A')]).total - 30_000);
+  });
+
+  it('a correction changes only the deposit balance', () => {
+    const before: LedgerEvent[] = [topup, week('w1', DEPOSIT)];
+    const after: LedgerEvent[] = [...before, { kind: 'DEPOSIT_CORRECTION', playerId: 'rio', amount: -60_000, note: 'Old notes were off' }];
+    expect(clubBalance(after)).toEqual(clubBalance(before));
+    expect(depositBalance('rio', before)).toBe(90_000);
+    expect(depositBalance('rio', after)).toBe(30_000);
+    expect(depositBalances(after)).toEqual({ rio: 30_000 });
+    expect(() => clubBalance([{ kind: 'DEPOSIT_CORRECTION', playerId: 'rio', amount: 0.5, note: '' }])).toThrow(/whole rupiah/);
+  });
+
+  it('a deleted session gives the deposit back, and its fees leave the balance', () => {
+    const live = [topup, week('w1', DEPOSIT), week('w2', DEPOSIT)];
+    const deleted = [topup, week('w1', DEPOSIT), week('w2', DEPOSIT, '2026-12-10')];
+    expect(depositBalance('rio', live)).toBe(60_000);
+    expect(depositBalance('rio', deleted)).toBe(90_000);
+    expect(depositBalances(deleted)).toEqual({ rio: 90_000 });
+    expect(clubBalance(live).total - clubBalance(deleted).total).toBe(20_000); // only Tia's fee; the top-up stays
+  });
+
+  it('says how many sessions are left at the player’s price', () => {
+    expect(sessionsLeft(90_000, 30_000)).toBe(3);
+    expect(sessionsLeft(50_000, 20_000)).toBe(2);
+    expect(sessionsLeft(-30_000, 30_000)).toBe(0);
+    expect(sessionsLeft(30_000, 0)).toBe(0);
   });
 });

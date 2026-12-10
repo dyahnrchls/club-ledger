@@ -1,8 +1,8 @@
 /**
  * Switches for features that are built but not shown yet.
- * Deposits: top up, pay from deposit, balances. Paused on purpose; set to true to show them again.
+ * Deposits: top up, pay from deposit, balances, corrections. Set to false to hide them again.
  */
-export const DEPOSITS_ENABLED = false;
+export const DEPOSITS_ENABLED = true;
 
 /**
  * The old notes are imported in two passes. Until pass 2 (subsidies, photographer, chip-ins,

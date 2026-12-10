@@ -29,7 +29,7 @@ const config: LegacyConfig = {
   ...raw,
   holders: Object.fromEntries(Object.entries(raw.holders).map(([k, v]) => [k === 'CASH' ? 'CASH' : k, v])),
   prices: { MEMBER: club.memberPrice, RECLUB: club.reclubPrice },
-  courtCost: club.gorCost,
+  courtCost: club.fixedCost,
 };
 const headings = Object.keys(config.holders).filter((k) => k !== 'CASH');
 const plan = planLegacyImport(parseLegacyNotes(readFileSync(notesFile, 'utf8'), { holders: headings }), config);

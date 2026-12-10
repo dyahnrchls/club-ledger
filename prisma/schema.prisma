@@ -45,7 +45,9 @@ model Club {
   name        String
   memberPrice Int             @default(20000)
   reclubPrice Int             @default(30000)
-  gorCost     Int             @default(110000)
+  /// The weekly fixed cost every new session starts with, e.g. "GOR" 110000 (court rent).
+  fixedCostName String          @default("GOR")
+  fixedCost   Int             @default(110000) @map("gorCost")
   /// What a week should bring in (net). Below it, organizers may chip in; skipping is fine.
   weeklyTarget Int            @default(500000)
   organizers  ClubOrganizer[]
@@ -78,10 +80,17 @@ model Invite {
 
 /// Where money sits: an organizer's bank account, a cash box, etc.
 /// Named per club, e.g. "Andi · transfer", "Cash".
+/// Where money is kept: an organizer's own account, or the club's cash box.
+enum HolderKind {
+  ORGANIZER
+  CASH
+}
+
 model Holder {
   id        String       @id @default(cuid())
   clubId    String
   name      String
+  kind      HolderKind   @default(ORGANIZER)
   club      Club         @relation(fields: [clubId], references: [id])
   payments  Attendance[]
   expenses  Expense[]

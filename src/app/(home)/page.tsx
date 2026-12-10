@@ -12,7 +12,6 @@ import { quietRegulars } from '../../attendance.ts';
 import { formatDay, formatRupiah, todayIn } from '../../lib/format.ts';
 import { coveredInMonth } from '../../lib/target.ts';
 import { SignIn } from '../SignIn.tsx';
-import { InviteOrganizer } from '../InviteOrganizer.tsx';
 import { UndoFromLink } from '../UndoFromLink.tsx';
 import { SessionRows } from '../SessionRows.tsx';
 
@@ -22,14 +21,10 @@ async function loadHome(userId: string) {
 
   const month = todayIn().slice(0, 7);
   const monthStart = new Date(`${month}-01T00:00:00Z`);
-  const [balance, players, outflows, organizers, sessions, chipIns] = await Promise.all([
+  const [balance, players, outflows, sessions, chipIns] = await Promise.all([
     clubBalanceSql(club.id),
     clubPlayerCounts(club.id),
     prisma.outflow.findMany({ where: { clubId: club.id }, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 3 }),
-    prisma.clubOrganizer.findMany({
-      where: { clubId: club.id },
-      select: { role: true, user: { select: { id: true, name: true, email: true } } },
-    }),
     // Only the latest few, each with its net added up by the database.
     sessionRows(prisma, club.id, { take: 5 }),
     // Chip-ins of this month's sessions: "covered by organizers this month".
@@ -42,7 +37,7 @@ async function loadHome(userId: string) {
     chipIns.map((c) => ({ amount: c.amount, kind: c.kind, date: c.session!.date.toISOString().slice(0, 10) })),
     month,
   );
-  return { club, balance, players, outflows, organizers, sessions, covered };
+  return { club, balance, players, outflows, sessions, covered };
 }
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ undo?: string; msg?: string; t?: string }> }) {
@@ -50,10 +45,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
   if (!session) return <SignIn />;
   const { undo, msg, t } = await searchParams;
 
-  const { club, balance, players, outflows, organizers, sessions, covered } = await timed('Home', () => loadHome(session.user.id));
+  const { club, balance, players, outflows, sessions, covered } = await timed('Home', () => loadHome(session.user.id));
 
-  // Owner first, then by name.
-  organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
   const byId = new Map(players.map((p) => [p.id, p]));
   const top = players.slice(0, 6); // already most sessions first
   const today = new Date().toISOString().slice(0, 10);
@@ -63,9 +56,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
     <main className="screen">
       <div className="topbar">
         <h1 className="display h-page">{club.name}</h1>
-        <Link href="/import" className="btn btn-primary btn-small">
-          + New session
-        </Link>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Link href="/settings" className="btn-head" aria-label="Settings">
+            Settings
+          </Link>
+          <Link href="/import" className="btn btn-primary btn-small">
+            + New session
+          </Link>
+        </div>
       </div>
 
       <section className="card-dark" aria-label="Club balance">
@@ -170,28 +168,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
             ))}
           </ul>
         )}
-      </section>
-
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div>
-          <h2 className="display h-section">Organizers</h2>
-          <div className="small">Everyone here can import and sort sessions</div>
-        </div>
-        <ul className="list card">
-          {organizers.map((o) => (
-            <li key={o.user.id} className="list-row">
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 600 }}>
-                  {o.user.name}
-                  {o.user.id === session.user.id && <span className="small"> (you)</span>}
-                </div>
-                <div className="small">{o.user.email}</div>
-              </div>
-              <span className={o.role === 'OWNER' ? 'tag tag-member' : 'tag'}>{o.role === 'OWNER' ? 'Owner' : 'Organizer'}</span>
-            </li>
-          ))}
-        </ul>
-        <InviteOrganizer clubName={club.name} />
       </section>
 
       <div className="spacer" />

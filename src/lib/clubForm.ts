@@ -1,4 +1,4 @@
-import { DEFAULT_PRICES, GOR_COST } from '../money.ts';
+import { DEFAULT_FIXED_COST, DEFAULT_PRICES } from '../money.ts';
 
 export const MAX_AMOUNT = 100_000_000;
 
@@ -6,7 +6,7 @@ export interface ClubSetup {
   name: string;
   memberPrice: number;
   reclubPrice: number;
-  gorCost: number;
+  fixedCost: number;
   /** How this organizer's account is labelled when sorting payments, e.g. "Andi". */
   holderName: string;
 }
@@ -20,7 +20,7 @@ export type ParseResult =
 export const CLUB_DEFAULTS = {
   memberPrice: DEFAULT_PRICES.MEMBER,
   reclubPrice: DEFAULT_PRICES.RECLUB,
-  gorCost: GOR_COST,
+  fixedCost: DEFAULT_FIXED_COST.amount,
 };
 
 /**
@@ -51,8 +51,8 @@ export function parseClubForm(input: Partial<Record<ClubField, string>>): ParseR
   if (!holderName) errors.holderName = 'Add the name players know you by.';
   else if (holderName.length > 30) errors.holderName = 'Keep it under 30 characters.';
 
-  const amounts = {} as Record<'memberPrice' | 'reclubPrice' | 'gorCost', number>;
-  for (const field of ['memberPrice', 'reclubPrice', 'gorCost'] as const) {
+  const amounts = {} as Record<'memberPrice' | 'reclubPrice' | 'fixedCost', number>;
+  for (const field of ['memberPrice', 'reclubPrice', 'fixedCost'] as const) {
     const value = parseRupiah(input[field] ?? '');
     if (value === null) errors[field] = 'Enter an amount in rupiah, like 20000.';
     else if (value > MAX_AMOUNT) errors[field] = 'That amount looks too large.';

@@ -139,6 +139,12 @@ function what(row: AuditRow, ctx: HistoryContext): string {
       return `removed money out: ${str(before.note) ?? 'something'} −${formatRupiah(num(before.amount) ?? 0)}`;
     case 'deposit.topup':
       return `added a deposit ${formatRupiah(num(after.amount) ?? 0)}`;
+    case 'club.settings':
+      return `changed the club’s ${settingsChanges(before, after)}`;
+    case 'holder.add':
+      return `added the account ${str(after.name) ?? ''}`;
+    case 'holder.rename':
+      return `renamed the account ${str(before.name) ?? ''} to ${str(after.name) ?? ''}`;
     case 'undo':
       return `undid: ${str(after.summary) ?? 'a change'}`;
     default:
@@ -196,4 +202,22 @@ export function moneyOutChanges(before: { note?: string; amount?: number; date?:
   if (before.amount !== after.amount) out.push(`${formatRupiah(before.amount ?? 0)} → ${formatRupiah(after.amount ?? 0)}`);
   if (before.date !== after.date) out.push(`${formatDay(before.date ?? '')} → ${formatDay(after.date ?? '')}`);
   return out;
+}
+
+const SETTING_LABELS: Record<string, string> = {
+  name: 'name',
+  memberPrice: 'Member price',
+  reclubPrice: 'Reclub price',
+  fixedCostName: 'weekly cost name',
+  fixedCost: 'weekly cost',
+  weeklyTarget: 'weekly target',
+};
+const showSetting = (field: string, v: unknown) => (typeof v === 'number' ? (field === 'weeklyTarget' ? formatRupiah(v) : formatK(v)) : `“${String(v)}”`);
+
+/** "Member price 20k → 25k, weekly target Rp 500.000 → Rp 450.000". */
+export function settingsChanges(before: Record<string, unknown>, after: Record<string, unknown>): string {
+  return Object.keys(after)
+    .filter((f) => before[f] !== after[f])
+    .map((f) => `${SETTING_LABELS[f] ?? f} ${showSetting(f, before[f])} → ${showSetting(f, after[f])}`)
+    .join(', ');
 }

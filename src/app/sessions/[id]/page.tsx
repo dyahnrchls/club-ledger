@@ -30,7 +30,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           attendance: { include: { player: { select: { name: true, type: true, priceOverride: true } } } },
           expenses: { orderBy: { id: 'asc' } },
           adjustments: { orderBy: { at: 'asc' }, include: { player: { select: { name: true } }, holder: { select: { name: true } } } },
-          club: { select: { holders: { select: { id: true, name: true } } } },
+          club: { select: { holders: { select: { id: true, name: true, kind: true } } } },
         },
       }),
       prisma.player.findMany({
@@ -51,7 +51,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
 
   // Organizers' accounts first, Cash last.
   const holders = s.club.holders;
-  holders.sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
+  holders.sort((a, b) => Number(a.kind === 'CASH') - Number(b.kind === 'CASH') || a.name.localeCompare(b.name));
   const day = s.date.toISOString().slice(0, 10);
   const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;
   const editable = s.status === 'OPEN' || edit === '1';
@@ -95,7 +95,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         status={s.status}
         editable={editable}
         holders={holders}
-        weeklyCost={{ name: 'GOR', amount: club.gorCost }}
+        weeklyCost={{ name: club.fixedCostName, amount: club.fixedCost }}
         newPlayerPrice={club.reclubPrice}
         weeklyTarget={club.weeklyTarget}
         roster={roster.map((p) => ({ id: p.id, name: p.name, type: p.type, price: priceFor(p, prices), aliases: p.aliases.map((a) => a.alias) }))}

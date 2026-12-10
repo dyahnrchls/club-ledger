@@ -10,7 +10,7 @@ export type ExpenseResult = { ok: true; data: ExpenseInput } | { ok: false; erro
 
 export function parseExpenseForm(input: { category?: string; amount?: string }): ExpenseResult {
   const category = (input.category ?? '').replace(/\s+/g, ' ').trim();
-  if (!category) return { ok: false, error: 'Say what it was for, like GOR or Photographer.' };
+  if (!category) return { ok: false, error: 'Say what it was for, like Shuttlecocks or Photographer.' };
   if (category.length > 40) return { ok: false, error: 'Keep the name under 40 characters.' };
   const amount = parseRupiah(input.amount ?? '');
   if (amount === null || amount === 0) return { ok: false, error: 'Enter an amount in rupiah, like 110000.' };

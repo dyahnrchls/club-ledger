@@ -304,7 +304,7 @@ export const UNDOABLE = new Set([
 ]);
 
 /** Registered by other modules (other money, money out) for their own actions. */
-type Undoer = (tx: Parameters<Parameters<Db['$transaction']>[0]>[0], row: { before: Obj; after: Obj; sessionId: string | null }) => Promise<void>;
+type Undoer = (tx: Parameters<Parameters<Db['$transaction']>[0]>[0], row: { before: Obj; after: Obj; sessionId: string | null; clubId: string }) => Promise<void>;
 const extraUndoers = new Map<string, Undoer>();
 export function registerUndo(action: string, undo: Undoer) {
   extraUndoers.set(action, undo);
@@ -363,7 +363,7 @@ export async function undo(db: Db, actor: Actor, auditId: string, now = new Date
           break;
         }
         default:
-          await extraUndoers.get(row.action)!(tx, { before, after, sessionId: row.sessionId });
+          await extraUndoers.get(row.action)!(tx, { before, after, sessionId: row.sessionId, clubId: actor.clubId });
       }
       await tx.auditLog.create({
         data: { clubId: actor.clubId, sessionId: row.sessionId, actorId: actor.userId, action: 'undo', after: { of: row.id, action: row.action, summary: text } },

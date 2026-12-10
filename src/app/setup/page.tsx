@@ -28,7 +28,7 @@ export default async function SetupPage() {
           holderName: firstName,
           memberPrice: thousands(CLUB_DEFAULTS.memberPrice),
           reclubPrice: thousands(CLUB_DEFAULTS.reclubPrice),
-          gorCost: thousands(CLUB_DEFAULTS.gorCost),
+          fixedCost: thousands(CLUB_DEFAULTS.fixedCost),
         }}
       />
     </main>

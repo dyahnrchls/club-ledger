@@ -93,7 +93,7 @@ export async function chipIn(sessionId: string, choice: ChipInChoice): Promise<A
     const net = summarizeSession(toMoneySession(s.id, '', s.attendance, s.expenses, null, s.adjustments)).net;
     const short = shortOfTarget(net, actor.club.weeklyTarget);
     if (choice.kind !== 'custom' && short === 0) throw new ops.OpError('The target is already reached.');
-    const organizers = (await prisma.holder.findMany({ where: { clubId: actor.clubId, NOT: { name: 'Cash' } }, orderBy: { name: 'asc' } })).map((h) => h.id);
+    const organizers = (await prisma.holder.findMany({ where: { clubId: actor.clubId, kind: 'ORGANIZER' }, orderBy: { name: 'asc' } })).map((h) => h.id);
     return addChipIns(prisma, actor, sessionId, chipInRows(choice, short, organizers));
   });
 }

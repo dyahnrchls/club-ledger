@@ -67,7 +67,8 @@ export interface Session {
   deletedAt?: string | null;
 }
 
-export const GOR_COST = 110_000;
+/** Defaults for a new club; each club changes them in Settings. */
+export const DEFAULT_FIXED_COST = { name: 'GOR', amount: 110_000 };
 
 /** Adjustments can be negative, but are still whole rupiah. */
 export function assertSigned(amount: number): void {
@@ -84,9 +85,9 @@ export function priceFor(player: Player, prices = DEFAULT_PRICES): number {
   return player.priceOverride ?? prices[player.type];
 }
 
-/** Every new session starts with the weekly GOR cost. */
-export function defaultExpenses(paidFrom: HolderId): Expense[] {
-  return [{ category: 'GOR', amount: GOR_COST, paidFrom }];
+/** Every new session starts with the club's weekly fixed cost (court rent). */
+export function defaultExpenses(paidFrom: HolderId, cost = DEFAULT_FIXED_COST): Expense[] {
+  return [{ category: cost.name, amount: cost.amount, paidFrom }];
 }
 
 export interface SessionSummary {

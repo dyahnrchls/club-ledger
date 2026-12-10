@@ -142,7 +142,7 @@ function OtherForm({
   onCancel: () => void;
   onSubmit: (input: { kind: Kind; amount: string; holderId: string; playerId?: string; weeks?: string; note?: string }) => void;
 }) {
-  const organizers = holders.filter((h) => h.name !== 'Cash');
+  const organizers = holders.filter((h) => h.kind !== 'CASH');
   const [holderId, setHolderId] = useState((kind === 'CHIP_IN' ? organizers[0] : holders[0])?.id ?? '');
   const [amount, setAmount] = useState('');
   const [weeks, setWeeks] = useState('');

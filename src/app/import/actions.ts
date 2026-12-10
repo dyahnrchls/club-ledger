@@ -97,7 +97,7 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
               })),
             },
             // The weekly fixed cost goes in straight away, from the club balance.
-            expenses: club.gorCost > 0 ? { create: { category: 'GOR', amount: club.gorCost } } : undefined,
+            expenses: club.fixedCost > 0 ? { create: { category: club.fixedCostName, amount: club.fixedCost } } : undefined,
           },
           select: { id: true },
         });

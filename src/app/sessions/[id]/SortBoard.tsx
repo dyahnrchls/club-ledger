@@ -195,7 +195,7 @@ export function SortBoard(props: Props) {
           sessionId={sessionId}
           net={summary.net}
           target={weeklyTarget}
-          organizers={holders.filter((h) => h.name !== 'Cash').sort((a, b) => a.name.localeCompare(b.name))}
+          organizers={holders.filter((h) => h.kind !== 'CASH').sort((a, b) => a.name.localeCompare(b.name))}
           run={run}
           pending={pending}
         />

@@ -21,6 +21,8 @@ export interface SortEntry {
 export interface HolderRef {
   id: string;
   name: string;
+  /** An organizer's own account, or the club's cash box. */
+  kind?: 'ORGANIZER' | 'CASH';
 }
 
 export type MoveTarget =

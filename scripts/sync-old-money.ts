@@ -62,7 +62,7 @@ if (!write) {
   const idByDate = new Map(weeks.map((w) => [w.date, w.id]));
   await prisma.$transaction([
     prisma.adjustment.deleteMany({ where: { source: SOURCE, holder: { clubId: owner.clubId } } }),
-    prisma.outflow.deleteMany({ where: { source: SOURCE, holder: { clubId: owner.clubId } } }),
+    prisma.outflow.deleteMany({ where: { source: SOURCE, clubId: owner.clubId } }),
     prisma.adjustment.createMany({
       data: [
         ...plan.corrections.map((c) => ({
@@ -78,7 +78,7 @@ if (!write) {
     }),
     prisma.outflow.createMany({
       data: config.outflows.map((o) => ({
-        holderId: holder.id,
+        clubId: owner.clubId,
         amount: o.amount,
         note: o.note,
         at: new Date(`${o.date}T00:00:00Z`),

@@ -53,6 +53,7 @@ model Club {
   holders     Holder[]
   players     Player[]
   sessions    Session[]
+  outflows    Outflow[]
   createdAt   DateTime        @default(now())
 }
 
@@ -179,16 +180,23 @@ model Transfer {
   to       Holder   @relation("to", fields: [toId], references: [id])
 }
 
-/// Money leaving the club ("uang keluar").
+/// Money leaving the club ("uang keluar"). Always taken from the one club balance.
 model Outflow {
   id       String   @id @default(cuid())
-  holderId String
+  clubId   String
+  /// Only on old rows: which organizer's account it left from.
+  holderId String?
   amount   Int
+  /// What for, e.g. "Cicil Uang Rumah".
   note     String
+  /// The day it was spent.
   at       DateTime @default(now())
   /// Set when created by an import (e.g. "legacy"), so the import can be redone.
   source   String?
-  holder   Holder   @relation(fields: [holderId], references: [id])
+  club     Club     @relation(fields: [clubId], references: [id])
+  holder   Holder?  @relation(fields: [holderId], references: [id])
+
+  @@index([clubId, at])
 }
 
 enum OtherMoneyKind {

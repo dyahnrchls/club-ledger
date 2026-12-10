@@ -91,7 +91,7 @@ async function seed(db: Db) {
       { fromId: 'cash', toId: 'andi', amount: 15_000 },
     ],
   });
-  await db.outflow.createMany({ data: [{ holderId: 'sinta', amount: 25_000, note: 'Shuttlecocks' }, { holderId: 'x', amount: 1, note: 'other club' }] });
+  await db.outflow.createMany({ data: [{ clubId: CLUB, holderId: 'sinta', amount: 25_000, note: 'Shuttlecocks' }, { clubId: CLUB, amount: 30_000, note: 'Net' }, { clubId: OTHER, holderId: 'x', amount: 1, note: 'other club' }] });
   await db.adjustment.createMany({
     data: [
       { holderId: 'cash', amount: 500_000, note: 'Opening balance' },
@@ -111,12 +111,11 @@ describe('SQL sums match src/money.ts', () => {
     const expected = clubBalance(await clubLedger(CLUB, db));
     const actual = await clubBalanceSql(CLUB, db);
     expect(actual).toEqual(expected);
-    // Sanity check that the data exercises real numbers, worked out by hand.
     // Sanity check that the data exercises real numbers, worked out by hand. Deposits count once, as other money.
     expect(expected.total).toBe(
-      20_000 + 30_000 + 20_000 + 30_000 + 20_000 + 35_000 - 270_000 + 160_000 /* deposits */ - 25_000 + 500_000 - 12_000 + 10_000,
+      20_000 + 30_000 + 20_000 + 30_000 + 20_000 + 35_000 - 270_000 + 160_000 /* deposits */ - 25_000 - 30_000 /* money out from the club */ + 500_000 - 12_000 + 10_000,
     );
-    expect(expected.byHolder['CLUB']).toBe(-110_000); // an expense with no account comes from the club balance
+    expect(expected.byHolder['CLUB']).toBe(-110_000 - 30_000); // an expense or money out with no account comes from the club balance
   });
 
   it('deposits by player: live sessions only, with the sessions paid by deposit', async () => {

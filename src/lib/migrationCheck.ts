@@ -37,7 +37,10 @@ async function snapshot(q: Query, withTopups: boolean): Promise<MoneySnapshot> {
     SELECT h."clubId",
       COALESCE((SELECT SUM(j."amount") FROM "Adjustment" j JOIN "Holder" hj ON hj."id" = j."holderId" WHERE j."sessionId" IS NULL AND hj."clubId" = h."clubId"), 0)
       ${withTopups ? `+ COALESCE((SELECT SUM(t."amount") FROM "DepositTopup" t JOIN "Holder" ht ON ht."id" = t."holderId" WHERE t."sessionId" IS NULL AND ht."clubId" = h."clubId"), 0)` : ''}
-      - COALESCE((SELECT SUM(o."amount") FROM "Outflow" o JOIN "Holder" ho ON ho."id" = o."holderId" WHERE ho."clubId" = h."clubId"), 0) AS "total"
+      - COALESCE((SELECT SUM(o."amount") FROM "Outflow" o ${
+        // Before the money-out migration an outflow only knew its holder.
+        withTopups ? `JOIN "Holder" ho ON ho."id" = o."holderId" WHERE ho."clubId" = h."clubId"` : `WHERE o."clubId" = h."clubId"`
+      }), 0) AS "total"
     FROM (SELECT DISTINCT "clubId" FROM "Holder") h`);
 
   const clubs: MoneySnapshot['clubs'] = {};

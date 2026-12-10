@@ -238,3 +238,10 @@ button.group-row:hover { background: #f8f6f1; }
 .footer-bar .move-danger { color: var(--bad); border-color: #f3c4c4; }
 .meter { height: 8px; border-radius: 99px; background: #e8f0fb; overflow: hidden; }
 .meter > span { display: block; height: 100%; background: #1e3a8a; border-radius: 99px; }
+
+/* All sessions: a month you can tap open. */
+.month-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; }
+.suggest-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.suggest-chip { min-height: 36px; padding: 0 12px; border: 1px solid #e3e0d8; border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.suggest-chip[aria-pressed='true'] { border-color: var(--ink); }
+.balance-change { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; background: var(--surface); border-radius: 14px; padding: 14px 16px; }

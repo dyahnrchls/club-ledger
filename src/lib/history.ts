@@ -123,6 +123,12 @@ function what(row: AuditRow, ctx: HistoryContext): string {
       return `added a chip in: ${arr(after.rows)
         .map((r) => `${str(obj(r).who) ?? 'someone'} ${formatRupiah(num(obj(r).amount) ?? 0)}`)
         .join(', ')}`;
+    case 'moneyout.add':
+      return `added money out: ${str(after.note) ?? 'something'} −${formatRupiah(num(after.amount) ?? 0)}`;
+    case 'moneyout.edit':
+      return `changed money out ${str(before.note) ?? ''}: ${moneyOutChanges(before as never, after as never).join(', ')}`;
+    case 'moneyout.delete':
+      return `removed money out: ${str(before.note) ?? 'something'} −${formatRupiah(num(before.amount) ?? 0)}`;
     case 'deposit.topup':
       return `added a deposit ${formatRupiah(num(after.amount) ?? 0)}`;
     case 'undo':
@@ -173,4 +179,13 @@ export function initials(name: string): string {
   if (words.length === 0) return '?';
   if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
   return (words[0]![0]! + words[1]![0]!).toUpperCase();
+}
+
+/** "amount Rp 1.000.000 → Rp 2.000.000", for the summary and History. */
+export function moneyOutChanges(before: { note?: string; amount?: number; date?: string }, after: { note?: string; amount?: number; date?: string }): string[] {
+  const out: string[] = [];
+  if (before.note !== after.note) out.push(`“${before.note ?? ''}” → “${after.note ?? ''}”`);
+  if (before.amount !== after.amount) out.push(`${formatRupiah(before.amount ?? 0)} → ${formatRupiah(after.amount ?? 0)}`);
+  if (before.date !== after.date) out.push(`${formatDay(before.date ?? '')} → ${formatDay(after.date ?? '')}`);
+  return out;
 }

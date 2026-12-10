@@ -20,7 +20,7 @@ export async function clubLedger(clubId: string, db: Db = prisma): Promise<Ledge
       },
     }),
     db.transfer.findMany({ where: { from: { clubId } } }),
-    db.outflow.findMany({ where: { holder: { clubId } } }),
+    db.outflow.findMany({ where: { clubId } }),
     db.adjustment.findMany({ where: { holder: { clubId }, sessionId: null } }),
   ]);
 
@@ -30,7 +30,7 @@ export async function clubLedger(clubId: string, db: Db = prisma): Promise<Ledge
       session: toMoneySession(s.id, s.date.toISOString().slice(0, 10), s.attendance, s.expenses, null, s.adjustments),
     })),
     ...transfers.map((t): LedgerEvent => ({ kind: 'TRANSFER', from: t.fromId, to: t.toId, amount: t.amount })),
-    ...outflows.map((o): LedgerEvent => ({ kind: 'OUTFLOW', from: o.holderId, amount: o.amount, note: o.note })),
+    ...outflows.map((o): LedgerEvent => ({ kind: 'OUTFLOW', from: o.holderId ?? CLUB, amount: o.amount, note: o.note })),
     ...adjustments.map((a): LedgerEvent => ({ kind: 'ADJUSTMENT', holder: a.holderId, amount: a.amount, note: a.note })),
   ];
 }
@@ -57,7 +57,7 @@ export async function clubBalanceSql(clubId: string, db: Db = prisma): Promise<C
     db.adjustment.groupBy({ by: ['holderId'], where: { OR: [{ session }, { sessionId: null, holder: { clubId } }] }, _sum: sum }),
     db.transfer.groupBy({ by: ['fromId'], where: { from: { clubId } }, _sum: sum }),
     db.transfer.groupBy({ by: ['toId'], where: { from: { clubId } }, _sum: sum }),
-    db.outflow.groupBy({ by: ['holderId'], where: { holder: { clubId } }, _sum: sum }),
+    db.outflow.groupBy({ by: ['holderId'], where: { clubId }, _sum: sum }),
   ]);
   return balanceFromTotals({
     collected: sums(collected, 'holderId'),

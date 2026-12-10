@@ -8,6 +8,7 @@ import { DEPOSITS_ENABLED, HISTORY_MONEY_COMPLETE } from '../lib/features.ts';
 import { goneQuiet, playerStats } from '../attendance.ts';
 import { formatDay, formatRupiah } from '../lib/format.ts';
 import { SignIn } from './SignIn.tsx';
+import { InviteOrganizer } from './InviteOrganizer.tsx';
 
 export default async function Home() {
   const session = await auth();
@@ -16,12 +17,18 @@ export default async function Home() {
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
 
-  const [{ balance, netBySession, deposits }, events, players, outflows] = await Promise.all([
+  const [{ balance, netBySession, deposits }, events, players, outflows, organizers] = await Promise.all([
     clubSummary(club.id),
     clubLedger(club.id),
     prisma.player.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
     prisma.outflow.findMany({ where: { holder: { clubId: club.id } }, orderBy: { at: 'desc' }, take: 5 }),
+    prisma.clubOrganizer.findMany({
+      where: { clubId: club.id },
+      select: { role: true, user: { select: { id: true, name: true, email: true } } },
+    }),
   ]);
+  // Owner first, then by name.
+  organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
   const ledgerSessions = events.flatMap((e) => (e.kind === 'SESSION' ? [e.session] : []));
   const stats = new Map(players.map((p) => [p.id, playerStats(p.id, ledgerSessions)]));
   const nameOf = new Map(players.map((p) => [p.id, p.name]));
@@ -181,6 +188,28 @@ export default async function Home() {
           </ul>
         </section>
       )}
+
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div>
+          <h2 className="display h-section">Organizers</h2>
+          <div className="small">Everyone here can import and sort sessions</div>
+        </div>
+        <ul className="list card">
+          {organizers.map((o) => (
+            <li key={o.user.id} className="list-row">
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>
+                  {o.user.name}
+                  {o.user.id === session.user.id && <span className="small"> (you)</span>}
+                </div>
+                <div className="small">{o.user.email}</div>
+              </div>
+              <span className={o.role === 'OWNER' ? 'tag tag-member' : 'tag'}>{o.role === 'OWNER' ? 'Owner' : 'Organizer'}</span>
+            </li>
+          ))}
+        </ul>
+        <InviteOrganizer clubName={club.name} />
+      </section>
 
       <div className="spacer" />
 

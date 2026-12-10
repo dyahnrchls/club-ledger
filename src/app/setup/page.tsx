@@ -19,7 +19,8 @@ export default async function SetupPage() {
     <main className="screen">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 12 }}>
         <h1 className="display h-page">Create your club</h1>
-        <p className="lede">Set this up once. You can invite co-organizers later.</p>
+        <p className="lede">Set this up once. You can invite co-organizers from the home screen.</p>
+        <p className="small">Joining a club someone else runs? Open the invite link they sent you instead.</p>
       </div>
       <SetupForm
         defaults={{

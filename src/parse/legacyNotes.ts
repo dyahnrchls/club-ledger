@@ -104,6 +104,14 @@ export function parseEntry(raw: string, section: LegacySection): LegacyEntry | n
     text = text.slice(0, amt.index).trim();
   }
 
+  // "fajar30" / "fajar30k": an amount typed straight after the name. Two or three digits only,
+  // so a name ending in one digit ("rizky2") stays a name.
+  const glued = plusOneOf || amount !== null ? null : text.match(/^(.*[a-z])(\d{2,3})\s*(?:k|rb)?$/i);
+  if (glued) {
+    amount = parseAmount(glued[2]!);
+    text = glued[1]!.trim();
+  }
+
   const plus = text.match(/^(.+?)\s*\+\s*\d+$/) ?? text.match(/^temen\s+(.+)$/i);
   if (!plusOneOf && plus) plusOneOf = plus[1]!.trim().toLowerCase();
 

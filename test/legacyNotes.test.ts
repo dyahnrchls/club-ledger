@@ -63,6 +63,17 @@ describe('helpers', () => {
     expect(parseEntry('jonathan 30 deposit', 'andi')).toMatchObject({ name: 'jonathan', amount: 30_000, note: 'deposit' });
   });
 
+  it('an amount glued to the name: "fajar30", "fajar 30" and "fajar 30k" are all fajar + 30000', () => {
+    for (const raw of ['fajar30', 'fajar 30', 'fajar 30k', 'Fajar30k', 'fajar30rb']) {
+      expect(parseEntry(raw, 'andi'), raw).toMatchObject({ name: 'fajar', amount: 30_000, plusOneOf: null });
+    }
+    expect(parseEntry('bang bismo25', 'andi')).toMatchObject({ name: 'bang bismo', amount: 25_000 });
+    // One trailing digit is part of a name, and "+1" is still a guest.
+    expect(parseEntry('rizky2', 'andi')).toMatchObject({ name: 'rizky2', amount: null });
+    expect(parseEntry('sellyn+1', 'andi')).toMatchObject({ name: 'sellyn+1', amount: null, plusOneOf: 'sellyn' });
+    expect(parseEntry('30', 'andi')).toMatchObject({ name: '30', amount: null });
+  });
+
   it('a "<holder> <amount>" subtotal line ends the list', () => {
     const [week] = parseLegacyNotes('Basket, 1 Mei 2026\nandi\n1. tia\nandi 30\nnot a name', { holders });
     expect(week!.entries.map((e) => e.name)).toEqual(['tia']);

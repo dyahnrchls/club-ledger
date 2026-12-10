@@ -12,6 +12,7 @@ import { parseReclub } from '../parse/reclub.ts';
 import { formatDay } from './format.ts';
 import { groupLabel, summary as describeChange, targetLabel } from './history.ts';
 import { planRepaste, repasteSummary } from './repaste.ts';
+import { newPlayerData } from './guests.ts';
 import { amountAfterMove, isPaid, movePatch, type MoveTarget } from './sort.ts';
 
 export interface Actor {
@@ -128,7 +129,7 @@ export async function addPlayer(db: Db, actor: Actor, sessionId: string, input: 
 
   const amount = priceFor(player, prices);
   const { entry, audit } = await db.$transaction(async (tx) => {
-    const playerId = newPlayer ? (await tx.player.create({ data: { clubId: actor.clubId, name: player.name, type: 'RECLUB' }, select: { id: true } })).id : player.id;
+    const playerId = newPlayer ? (await tx.player.create({ data: await newPlayerData(tx, actor.clubId, player.name), select: { id: true } })).id : player.id;
     const entry = await tx.attendance.create({ data: { sessionId: s.id, playerId, amount }, select: ENTRY });
     const after = { entries: [{ ...entry, name: player.name }], newPlayer };
     const audit = await tx.auditLog.create({ data: { clubId: actor.clubId, sessionId: s.id, actorId: actor.userId, action: 'attendance.add', after } });
@@ -204,7 +205,7 @@ export async function repaste(db: Db, actor: Actor, sessionId: string, text: str
   const audit = await db.$transaction(async (tx) => {
     const added: NamedEntry[] = [];
     for (const a of plan.add) {
-      const playerId = a.playerId ?? (await tx.player.create({ data: { clubId: actor.clubId, name: a.name, type: 'RECLUB' }, select: { id: true } })).id;
+      const playerId = a.playerId ?? (await tx.player.create({ data: await newPlayerData(tx, actor.clubId, a.name), select: { id: true } })).id;
       const player = byId.get(playerId) ?? { id: playerId, name: a.name, type: 'RECLUB' as const, priceOverride: null };
       const entry = await tx.attendance.create({ data: { sessionId: s.id, playerId, amount: priceFor(player, prices) }, select: ENTRY });
       added.push({ ...entry, name: a.name });

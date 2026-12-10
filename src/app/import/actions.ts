@@ -1,5 +1,6 @@
 'use server';
 
+import { newPlayerData } from '../../lib/guests.ts';
 import { redirect } from 'next/navigation';
 import { auth } from '../../auth.ts';
 import { prisma } from '../../lib/db.ts';
@@ -72,7 +73,7 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             }
           } else {
             const type = row.newType ?? 'RECLUB';
-            const created = await tx.player.create({ data: { clubId: club.id, name: row.name, type }, select: { id: true } });
+            const created = await tx.player.create({ data: await newPlayerData(tx, club.id, row.name, type), select: { id: true } });
             ids[row.index] = created.id;
             amounts[row.index] = priceFor({ id: created.id, name: row.name, type }, prices);
           }

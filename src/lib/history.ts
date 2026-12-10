@@ -3,7 +3,7 @@
  *   "Dyah moved Nabila from Not sorted to Dyah · transfer"
  * Pure, so every wording is tested (test/history.test.ts).
  */
-import { formatDay, formatRupiah } from './format.ts';
+import { formatDay, formatK, formatRupiah } from './format.ts';
 
 export interface AuditRow {
   id: string;
@@ -111,6 +111,14 @@ function what(row: AuditRow, ctx: HistoryContext): string {
       return `changed ${str(after.name) ?? 'a player'}’s amount from ${formatRupiah(num(before.amount) ?? 0)} to ${formatRupiah(num(after.amount) ?? 0)}`;
     case 'player.rename':
       return `renamed ${str(before.name) ?? 'a player'} to ${str(after.name) ?? 'someone'}`;
+    case 'player.type':
+      return `made ${str(after.name) ?? 'a player'} ${after.type === 'MEMBER' ? 'a Member' : 'Reclub'}`;
+    case 'player.price':
+      return num(after.priceOverride) === undefined
+        ? `set ${str(after.name) ?? 'a player'} back to the normal price`
+        : `set ${str(after.name) ?? 'a player'}’s own price to ${formatK(num(after.priceOverride)!)}`;
+    case 'player.merge':
+      return `merged ${str(after.removed) ?? str(before.name) ?? 'a player'} into ${str(after.name) ?? 'a player'}`;
     case 'expense.add':
       return `added ${str(after.category) ?? 'an expense'} −${formatRupiah(num(after.amount) ?? 0)}`;
     case 'expense.delete':

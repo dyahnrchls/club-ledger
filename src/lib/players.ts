@@ -5,6 +5,8 @@ export interface PlayerCount {
   name: string;
   type: 'MEMBER' | 'RECLUB';
   priceOverride: number | null;
+  /** Set for a "+1" guest: the player who brought them. */
+  guestOfId: string | null;
   /** Live sessions they came to (a paid no-show doesn't count), as in playerStats(). */
   sessions: number;
   firstSeen: string | null;
@@ -24,10 +26,13 @@ export async function attendanceCounts(clubId: string, db: Db = prisma) {
   return new Map(rows.map((r) => [r.playerId, { sessions: Number(r.sessions), firstSeen: isoDay(r.first), lastSeen: isoDay(r.last) }]));
 }
 
-/** Every player of the club with how often they came, most sessions first. */
-export async function clubPlayerCounts(clubId: string, db: Db = prisma): Promise<PlayerCount[]> {
+/**
+ * Every player of the club with how often they came, most sessions first.
+ * "+1" guests aren't players of their own: they're left out unless `guests` is set.
+ */
+export async function clubPlayerCounts(clubId: string, db: Db = prisma, { guests = false } = {}): Promise<PlayerCount[]> {
   const [players, counts] = await Promise.all([
-    db.player.findMany({ where: { clubId }, select: { id: true, name: true, type: true, priceOverride: true } }),
+    db.player.findMany({ where: { clubId, ...(guests ? {} : { guestOfId: null }) }, select: { id: true, name: true, type: true, priceOverride: true, guestOfId: true } }),
     attendanceCounts(clubId, db),
   ]);
   const list = players.map((p) => ({ ...p, ...(counts.get(p.id) ?? { sessions: 0, firstSeen: null, lastSeen: null }) }));

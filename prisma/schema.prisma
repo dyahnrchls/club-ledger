@@ -97,6 +97,10 @@ model Player {
   name          String
   type          PlayerType     @default(RECLUB)
   priceOverride Int?
+  /// "Aufa +1": a guest someone brings along. Not counted as a player of their own.
+  guestOfId     String?
+  guestOf       Player?        @relation("guestOf", fields: [guestOfId], references: [id])
+  guestPlayers  Player[]       @relation("guestOf")
   club          Club           @relation(fields: [clubId], references: [id])
   aliases       PlayerAlias[]
   attendance    Attendance[]   @relation("attended")
@@ -105,6 +109,7 @@ model Player {
   createdAt     DateTime       @default(now())
 
   @@index([clubId, name])
+  @@index([guestOfId])
 }
 
 /// Other spellings confirmed by an organizer ("fadisan" → fadhlisan).

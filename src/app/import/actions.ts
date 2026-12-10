@@ -1,5 +1,6 @@
 'use server';
 
+import { newPlayerData } from '../../lib/guests.ts';
 import { redirect } from 'next/navigation';
 import { auth } from '../../auth.ts';
 import { prisma } from '../../lib/db.ts';
@@ -8,6 +9,8 @@ import { clubPlayers } from '../../lib/clubPlayers.ts';
 import { formatDay } from '../../lib/format.ts';
 import { buildImport, resolveImport, type Answers } from '../../lib/importPlan.ts';
 import { priceFor } from '../../money.ts';
+import { depositsByPlayer } from '../../lib/ledger.ts';
+import { playersWithDeposit } from '../../lib/deposit.ts';
 import { parseReclub } from '../../parse/reclub.ts';
 
 export interface ImportState {
@@ -49,11 +52,10 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
   if (clash) return { error: `There’s already a session on ${formatDay(parsed.date)}. Open it from Home.` };
 
   const prices = { MEMBER: club.memberPrice, RECLUB: club.reclubPrice };
-  // The weekly court cost goes in straight away, paid from an organizer's account (changeable when sorting).
-  const courtPayer =
-    (await prisma.holder.findFirst({ where: { clubId: club.id, NOT: { name: 'Cash' } }, orderBy: { name: 'asc' } })) ??
-    (await prisma.holder.findFirst({ where: { clubId: club.id } }));
   const byId = new Map(players.map((p) => [p.id, p]));
+  // Anyone whose last deposit still has weeks left goes straight to "Paid by deposit"; the rest start unsorted.
+  const { deposits, usedDates } = await depositsByPlayer(club.id);
+  const withDeposit = playersWithDeposit(deposits, usedDates, (id) => (byId.get(id) ? priceFor(byId.get(id)!, prices) : prices.RECLUB));
   let sessionId: string;
 
   try {
@@ -71,11 +73,13 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             }
           } else {
             const type = row.newType ?? 'RECLUB';
-            const created = await tx.player.create({ data: { clubId: club.id, name: row.name, type }, select: { id: true } });
+            const created = await tx.player.create({ data: await newPlayerData(tx, club.id, row.name, type), select: { id: true } });
             ids[row.index] = created.id;
             amounts[row.index] = priceFor({ id: created.id, name: row.name, type }, prices);
           }
         }
+
+        const fromDeposit = new Set(result.rows.filter((row) => withDeposit.has(ids[row.index]!)).map((row) => row.index));
 
         const created = await tx.session.create({
           data: {
@@ -85,22 +89,26 @@ export async function importSession(_prev: ImportState, formData: FormData): Pro
             venue: parsed.venue,
             createdById: session.user.id,
             attendance: {
-              create: result.rows.map((row) => ({ playerId: ids[row.index]!, amount: amounts[row.index]! })),
+              create: result.rows.map((row) => ({
+                playerId: ids[row.index]!,
+                // Paid by deposit adds nothing today: the deposit was counted when it was paid.
+                amount: fromDeposit.has(row.index) ? 0 : amounts[row.index]!,
+                paidByDeposit: fromDeposit.has(row.index),
+              })),
             },
-            expenses:
-              courtPayer && club.gorCost > 0
-                ? { create: { category: 'GOR', amount: club.gorCost, holderId: courtPayer.id } }
-                : undefined,
+            // The weekly fixed cost goes in straight away, from the club balance.
+            expenses: club.fixedCost > 0 ? { create: { category: club.fixedCostName, amount: club.fixedCost } } : undefined,
           },
           select: { id: true },
         });
 
         await tx.auditLog.create({
           data: {
+            clubId: club.id,
             sessionId: created.id,
             actorId: session.user.id,
             action: 'session.import',
-            after: { title: parsed.title, players: result.rows.length },
+            after: { title: parsed.title, players: result.rows.length, paidByDeposit: fromDeposit.size },
           },
         });
         return created.id;

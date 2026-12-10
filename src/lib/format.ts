@@ -18,3 +18,15 @@ export function formatDay(isoDate: string): string {
   const dayMonth = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   return `${weekday}, ${dayMonth}`;
 }
+
+/** Today's calendar day in the club's time zone, as ISO "2026-12-11". */
+export function todayIn(timeZone = 'Asia/Jakarta', now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** "2026-12" → "December 2026". */
+export function formatMonth(month: string): string {
+  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+}

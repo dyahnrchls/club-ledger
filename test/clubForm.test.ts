@@ -26,21 +26,21 @@ describe('parseClubForm', () => {
     holderName: 'Andi',
     memberPrice: '20.000',
     reclubPrice: '30k',
-    gorCost: '110000',
+    fixedCost: '110000',
   };
 
   it('returns clean values', () => {
     expect(parseClubForm(valid)).toEqual({
       ok: true,
-      data: { name: 'Sunday Hoops', holderName: 'Andi', memberPrice: 20_000, reclubPrice: 30_000, gorCost: 110_000 },
+      data: { name: 'Sunday Hoops', holderName: 'Andi', memberPrice: 20_000, reclubPrice: 30_000, fixedCost: 110_000 },
     });
   });
 
   it('reports every bad field at once', () => {
-    const result = parseClubForm({ name: ' ', memberPrice: 'x', reclubPrice: '999999999', gorCost: '' });
+    const result = parseClubForm({ name: ' ', memberPrice: 'x', reclubPrice: '999999999', fixedCost: '' });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(Object.keys(result.errors).sort()).toEqual(['gorCost', 'holderName', 'memberPrice', 'name', 'reclubPrice']);
+    expect(Object.keys(result.errors).sort()).toEqual(['fixedCost', 'holderName', 'memberPrice', 'name', 'reclubPrice']);
     expect(result.errors.reclubPrice).toMatch(/too large/);
   });
 

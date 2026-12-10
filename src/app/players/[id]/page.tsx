@@ -3,12 +3,18 @@ import { notFound, redirect } from 'next/navigation';
 import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
-import { clubPlayerSummaries } from '../../../lib/players.ts';
+import { clubPlayerCounts } from '../../../lib/players.ts';
+import { toMoneySession } from '../../../lib/sort.ts';
+import { timed } from '../../../lib/perf.ts';
 import { formatDay, formatK } from '../../../lib/format.ts';
-import { monthlyAttendance, usualHolder } from '../../../attendance.ts';
+import { monthlyAttendance, playerStats, usualHolder } from '../../../attendance.ts';
 import { DEPOSIT } from '../../../money.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { PlayerActions } from './PlayerActions.tsx';
+import { PriceTag } from './PriceTag.tsx';
+import { DepositSection } from './DepositSection.tsx';
+import { depositStatus } from '../../../lib/deposit.ts';
+import { depositsByPlayer } from '../../../lib/ledger.ts';
 
 export const metadata = { title: 'Player · Club Ledger' };
 
@@ -22,25 +28,47 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const session = await auth();
   if (!session) redirect('/');
-  const club = await currentClub(session.user.id);
-  if (!club) redirect('/setup');
-
-  const [{ players, sessions }, holders, aliases] = await Promise.all([
-    clubPlayerSummaries(club.id),
-    prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
-    prisma.playerAlias.findMany({ where: { playerId: id }, select: { alias: true } }),
-  ]);
-  const player = players.find((p) => p.id === id);
+  const { club, player, rows, players, holders, deposit } = await timed('Player', async () => {
+    const club = await currentClub(session.user.id);
+    if (!club) redirect('/setup');
+    const [player, rows, players, holders, deposit] = await Promise.all([
+      prisma.player.findFirst({
+        where: { id, clubId: club.id },
+        include: { aliases: { select: { alias: true } }, guestOf: { select: { id: true, name: true } }, guestPlayers: { select: { id: true, name: true } } },
+      }),
+      // Every session held (for streaks and months), with only this player's entry.
+      prisma.session.findMany({
+        where: { clubId: club.id, deletedAt: null },
+        select: {
+          id: true,
+          date: true,
+          attendance: { where: { playerId: id }, select: { playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true } },
+        },
+      }),
+      clubPlayerCounts(club.id, prisma, { guests: true }),
+      prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+      depositsByPlayer(club.id, prisma, id),
+    ]);
+    return { club, player, rows, players, holders, deposit };
+  });
   if (!player) notFound();
+  const aliases = player.aliases;
+  const guestSessions = new Map(players.map((p) => [p.id, p.sessions]));
+  const sessions = rows.map((r) => toMoneySession(r.id, r.date.toISOString().slice(0, 10), r.attendance, []));
 
   const holderName = (h: string) => (holders.find((x) => x.id === h)?.name ?? h).replace(/\s*·\s*transfer$/i, '');
-  const s = player.stats;
+  const s = playerStats(id, sessions);
   const usual = usualHolder(id, sessions);
   const price = player.priceOverride ?? (player.type === 'MEMBER' ? club.memberPrice : club.reclubPrice);
   const months = monthlyAttendance(id, sessions).filter((m) => !s.firstSeen || m.month >= s.firstSeen.slice(0, 7));
   const maxHeld = Math.max(1, ...months.map((m) => m.held));
   const heldSince = sessions.filter((x) => !x.deletedAt && s.firstSeen && x.date >= s.firstSeen).length;
   const streakStart = s.streak > 0 ? sessions.filter((x) => !x.deletedAt).sort((a, b) => b.date.localeCompare(a.date))[s.streak - 1]?.date : null;
+
+  const deposits = deposit.deposits.get(id) ?? [];
+  const status = depositStatus(deposits, deposit.usedDates.get(id) ?? [], price);
+  const lastHolder = status ? deposits.find((d) => d.date === status.last.date && d.amount === status.last.amount)?.holderId : undefined;
+  const uses = deposit.uses.filter((u) => !status || u.date >= status.last.date).sort((a, b) => b.date.localeCompare(a.date));
 
   const recent = sessions
     .filter((x) => !x.deletedAt && x.entries.some((e) => e.playerId === id))
@@ -54,7 +82,7 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
             ? 'Didn’t come'
             : 'Unpaid'
           : e.paidTo === DEPOSIT
-            ? 'From deposit'
+            ? 'Paid by deposit'
             : `Paid to ${holderName(e.paidTo)}`;
       return { id: x.id, date: x.date, paid: e.noShow && e.paidTo ? `${paid} · no-show` : paid, unpaid: e.paidTo === null && !e.noShow };
     });
@@ -68,10 +96,12 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
             {player.name}
           </h1>
           <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-            <span className={player.type === 'MEMBER' ? 'tag tag-member' : 'tag'}>
-              {player.type === 'MEMBER' ? 'Member' : 'Reclub'} · {formatK(price)}
-              {player.priceOverride !== null ? ' (fixed)' : ''}
-            </span>
+            <PriceTag player={{ id: player.id, type: player.type, priceOverride: player.priceOverride }} prices={{ MEMBER: club.memberPrice, RECLUB: club.reclubPrice }} />
+            {player.guestOf && (
+              <Link href={`/players/${player.guestOf.id}`} className="tag tag-outline" style={{ textDecoration: 'none' }}>
+                Guest of {player.guestOf.name}
+              </Link>
+            )}
             {usual && <span className="tag tag-outline">Usually pays {holderName(usual)}</span>}
           </div>
           {aliases.length > 0 && <div className="small" style={{ marginTop: 6 }}>Also written as: {aliases.map((a) => a.alias).join(', ')}</div>}
@@ -145,6 +175,8 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
         </section>
       )}
 
+      {status && <DepositSection status={status} holderName={lastHolder ? (holders.find((h) => h.id === lastHolder)?.name ?? 'an account') : 'an account'} uses={uses} />}
+
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h2 className="display h-section">Recent sessions</h2>
         <ul className="list card">
@@ -161,9 +193,33 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
         </ul>
       </section>
 
+      {player.guestPlayers.length > 0 && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <h2 className="display h-section">Guests they brought</h2>
+            <div className="small">Not counted as players of their own</div>
+          </div>
+          <ul className="list card">
+            {player.guestPlayers
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((g) => (
+                <li key={g.id}>
+                  <Link href={`/players/${g.id}`} className="list-row list-link">
+                    <span style={{ fontSize: 14, fontWeight: 600 }}>{g.name}</span>
+                    <span className="small">
+                      {guestSessions.get(g.id) ?? 0} session{guestSessions.get(g.id) === 1 ? '' : 's'}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+
       <PlayerActions
+        normalPrice={player.type === 'MEMBER' ? club.memberPrice : club.reclubPrice}
         player={{ id: player.id, name: player.name, type: player.type, priceOverride: player.priceOverride }}
-        others={players.filter((p) => p.id !== id).map((p) => ({ id: p.id, name: p.name, sessions: p.stats.sessions }))}
+        others={players.filter((p) => p.id !== id).map((p) => ({ id: p.id, name: p.name, sessions: p.sessions }))}
       />
     </main>
   );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyMove,
+  amountAfterMove,
   canMarkPaidNoShow,
   groupEntries,
   isMoveTarget,
@@ -101,26 +102,25 @@ describe('toMoneySession', () => {
     const s = toMoneySession('s1', '2026-12-12', entries, [{ category: 'GOR', amount: 110_000, holderId: 'h-andi' }]);
     expect(s.deletedAt).toBeNull();
     const summary = summarizeSession(s);
-    expect(summary).toMatchObject({ collected: 30_000, depositUsed: 30_000, expenses: 110_000, net: -80_000 });
+    expect(summary).toMatchObject({ collected: 30_000, paidByDeposit: 1, expenses: 110_000, net: -80_000 });
     expect(summary.unpaid).toEqual(['p-1', 'p-2']);
   });
 });
 
 describe('parseExpenseForm', () => {
-  it('accepts a named amount and who paid it', () => {
-    expect(parseExpenseForm({ category: '  Photographer ', amount: '150k', holderId: 'h-cash' })).toEqual({
+  it('accepts a named amount: always from the club balance, no account', () => {
+    expect(parseExpenseForm({ category: '  Photographer ', amount: '150k' })).toEqual({
       ok: true,
-      data: { category: 'Photographer', amount: 150_000, holderId: 'h-cash' },
+      data: { category: 'Photographer', amount: 150_000 },
     });
   });
 
   it.each([
-    [{ amount: '10', holderId: 'h' }, /what it was for/],
-    [{ category: 'x'.repeat(41), amount: '10', holderId: 'h' }, /40/],
-    [{ category: 'GOR', amount: 'abc', holderId: 'h' }, /amount/],
-    [{ category: 'GOR', amount: '0', holderId: 'h' }, /amount/],
-    [{ category: 'GOR', amount: '999999999', holderId: 'h' }, /too large/],
-    [{ category: 'GOR', amount: '110000' }, /who paid/],
+    [{ amount: '10' }, /what it was for/],
+    [{ category: 'x'.repeat(41), amount: '10' }, /40/],
+    [{ category: 'GOR', amount: 'abc' }, /amount/],
+    [{ category: 'GOR', amount: '0' }, /amount/],
+    [{ category: 'GOR', amount: '999999999' }, /too large/],
   ])('rejects %j', (input, message) => {
     const result = parseExpenseForm(input);
     expect(result.ok).toBe(false);
@@ -137,5 +137,20 @@ describe('deposits', () => {
     ]);
     expect(isMoveTarget({ kind: 'deposit' })).toBe(true);
     expect(groupEntries(moved, holders).deposit.map((e) => e.name)).toEqual(['Dina', 'rio', 'Tono']);
+  });
+});
+
+describe('amounts when moving in and out of "Paid by deposit"', () => {
+  it('a deposit row has no amount; moving out charges their price today', () => {
+    const [rio] = applyMove([entry('1', 'rio', { price: 30_000 })], ['1'], { kind: 'deposit' });
+    expect(rio).toMatchObject({ paidByDeposit: true, amount: 0 });
+    const [back] = applyMove([rio!], ['1'], { kind: 'holder', holderId: 'h-andi' });
+    expect(back).toMatchObject({ paidByDeposit: false, holderId: 'h-andi', amount: 30_000 });
+  });
+
+  it('other moves keep the amount; paid no-show stays a deposit row', () => {
+    expect(amountAfterMove({ amount: 20_000, paidByDeposit: false }, { kind: 'absent' })).toBe(20_000);
+    expect(amountAfterMove({ amount: 0, paidByDeposit: true, price: 30_000 }, { kind: 'paidNoShow' })).toBe(0);
+    expect(amountAfterMove({ amount: 0, paidByDeposit: true }, { kind: 'unsorted' })).toBe(0); // no price known: unchanged
   });
 });

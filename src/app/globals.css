@@ -185,8 +185,6 @@ button.group-row:hover { background: #f8f6f1; }
 .expense-form { display: flex; flex-direction: column; gap: 12px; padding: 12px 10px 4px; }
 .input-wrap select { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font-size: 15px; color: var(--ink); height: 100%; }
 
-.dep-badge { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 99px; background: #e8f0fb; color: #1e3a8a; white-space: nowrap; }
-.dep-badge[data-negative='true'] { background: #fef2f2; color: var(--bad); }
 .move-deposit { border: 0; background: #1e3a8a; color: #fff; }
 
 .btn-outline { background: transparent; color: var(--ink); border: 1px solid var(--ink); height: 44px; font-size: 14px; border-radius: 12px; }
@@ -198,3 +196,61 @@ button.group-row:hover { background: #f8f6f1; }
 .bar-col { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .bar-held { width: 100%; background: #e3e0d8; border-radius: 4px; display: flex; align-items: flex-end; min-height: 4px; }
 .bar-came { width: 100%; background: var(--accent); border-radius: 4px; }
+
+/* Loading skeletons (loading.tsx): grey blocks in the shape of the page. */
+.bone { display: block; background: #e6e2d9; border-radius: 8px; animation: bone-pulse 1.4s ease-in-out infinite; }
+.card-dark .bone { background: #2e2f33; }
+@keyframes bone-pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+
+/* Undo bar: after every change, ~5 s, instead of "Are you sure?" pop-ups. */
+.undo-bar {
+  position: fixed; left: 50%; bottom: 112px; transform: translateX(-50%); z-index: 20;
+  width: min(440px, calc(100% - 32px)); min-height: 52px; overflow: hidden;
+  display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 16px;
+  background: var(--ink); color: #fff; border-radius: 14px; font-size: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.undo-text { flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo-btn { min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; color: var(--accent-bright); font-weight: 700; font-size: 14px; cursor: pointer; }
+.undo-btn:hover { background: #26272b; }
+.undo-timer { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--accent-bright); transform-origin: left; animation: undo-shrink linear forwards; }
+@keyframes undo-shrink { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .undo-timer { animation: none; } }
+
+.history { list-style: none; margin: 0; padding: 4px 10px 6px; display: flex; flex-direction: column; }
+.history-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.history-row:last-child { border-bottom: 0; }
+.avatar { width: 28px; height: 28px; flex-shrink: 0; border-radius: 99px; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+
+.tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tool { min-height: 44px; border: 1.5px dashed #c9c4b8; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; padding: 0 10px; }
+.tool[aria-expanded='true'] { border-style: solid; border-color: var(--ink); }
+.suggest { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.suggest button { width: 100%; min-height: 44px; text-align: left; border: 0; border-radius: 10px; background: #f8f6f1; padding: 0 12px; font-size: 14px; color: var(--ink); cursor: pointer; }
+.suggest button:hover { background: #efece5; }
+.suggest .new { background: transparent; border: 1px dashed #c9c4b8; font-weight: 600; }
+.btn-danger { background: transparent; color: var(--bad); border: 1px solid #f3c4c4; height: 48px; font-size: 14px; border-radius: 12px; width: 100%; }
+.btn-danger:hover { background: #fef2f2; color: var(--bad); }
+.btn-head { height: 40px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 600; border: 1px solid var(--ink); background: transparent; color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; }
+.btn-head:hover { background: var(--ink); color: #fff; }
+.btn-head[data-primary='true'] { background: var(--ink); color: #fff; }
+.footer-bar .move-danger { color: var(--bad); border-color: #f3c4c4; }
+.meter { height: 8px; border-radius: 99px; background: #e8f0fb; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: #1e3a8a; border-radius: 99px; }
+
+/* All sessions: a month you can tap open. */
+.month-row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; }
+.suggest-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.suggest-chip { min-height: 36px; padding: 0 12px; border: 1px solid #e3e0d8; border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.suggest-chip[aria-pressed='true'] { border-color: var(--ink); }
+.balance-change { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; background: var(--surface); border-radius: 14px; padding: 14px 16px; }
+
+/* Player page: the tag that opens Member / Reclub. */
+.tag-button { border: 0; cursor: pointer; font-family: inherit; min-height: 28px; padding: 4px 10px; }
+.tag-button.tag-outline { border: 1px solid #e3e0d8; color: var(--ink); }
+.segmented { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; background: var(--bg, #f4f2ed); border-radius: 10px; padding: 4px; }
+.segmented button { min-height: 40px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.segmented button[aria-pressed='true'] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.link-btn { min-height: 36px; border: 0; background: transparent; padding: 0; text-align: left; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent-hover); cursor: pointer; }

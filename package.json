@@ -14,16 +14,19 @@
     "db:migrate": "prisma migrate dev"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitest/coverage-v8": "^3.2.0",
+    "pglite-prisma-adapter": "0.6.1",
     "prisma": "^6.10.0",
     "typescript": "^5.8.0",
     "vitest": "^3.2.0"
   },
   "dependencies": {
     "@prisma/client": "^6.10.0",
+    "@vercel/speed-insights": "^2.1.1",
     "next": "^16.5.1",
     "next-auth": "5.0.0-beta.32",
     "react": "^19.3.1",

@@ -80,12 +80,12 @@ export function SetupForm({ defaults }: { defaults: Record<ClubField, string> })
           <Field name="reclubPrice" label="Guest (Reclub)" money state={state} defaultValue={defaults.reclubPrice} />
         </div>
         <Field
-          name="gorCost"
+          name="fixedCost"
           label="Weekly court cost"
-          hint="Added as an expense when you close a session."
+          hint="Added to every new session as an expense. Name it and change it later in Settings."
           money
           state={state}
-          defaultValue={defaults.gorCost}
+          defaultValue={defaults.fixedCost}
         />
       </fieldset>
 

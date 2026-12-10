@@ -3,3 +3,6 @@ allowBuilds:
   '@prisma/engines': true
   esbuild: true
   prisma: true
+overrides:
+  # pglite-prisma-adapter (tests only) pins 6.10; keep it on the same version as @prisma/client.
+  '@prisma/driver-adapter-utils': 6.19.3

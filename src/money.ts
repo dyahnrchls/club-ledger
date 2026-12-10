@@ -15,7 +15,10 @@ export const DEFAULT_PRICES: Record<PlayerType, number> = {
 /** Where money sits: one id per account the club uses, e.g. each organizer's bank account and a cash box. */
 export type HolderId = string;
 
-/** Paid earlier from a deposit, so no new money comes in today. */
+/** Money out with no account named: taken from the one club balance. */
+export const CLUB = 'CLUB' as const;
+
+/** Paid by a deposit counted in an earlier session: adds nothing today. */
 export const DEPOSIT = 'DEPOSIT' as const;
 
 export interface Player {
@@ -42,11 +45,17 @@ export interface Expense {
   paidFrom: HolderId;
 }
 
-/** Other money in (+) or out (−) at a session: chip-ins, subsidies, corrections. */
+export type OtherMoneyKind = 'DEPOSIT' | 'CHIP_IN' | 'OTHER';
+
+/**
+ * "Other money" at a session, in (+) or out (−): deposits (counted once, when paid),
+ * chip-ins from organizers, and anything else (a sponsor, a difference to the old notes).
+ */
 export interface Adjustment {
   amount: number;
   note: string;
   paidTo: HolderId;
+  kind?: OtherMoneyKind;
 }
 
 export interface Session {
@@ -58,7 +67,8 @@ export interface Session {
   deletedAt?: string | null;
 }
 
-export const GOR_COST = 110_000;
+/** Defaults for a new club; each club changes them in Settings. */
+export const DEFAULT_FIXED_COST = { name: 'GOR', amount: 110_000 };
 
 /** Adjustments can be negative, but are still whole rupiah. */
 export function assertSigned(amount: number): void {
@@ -75,21 +85,23 @@ export function priceFor(player: Player, prices = DEFAULT_PRICES): number {
   return player.priceOverride ?? prices[player.type];
 }
 
-/** Every new session starts with the weekly GOR cost. */
-export function defaultExpenses(paidFrom: HolderId): Expense[] {
-  return [{ category: 'GOR', amount: GOR_COST, paidFrom }];
+/** Every new session starts with the club's weekly fixed cost (court rent). */
+export function defaultExpenses(paidFrom: HolderId, cost = DEFAULT_FIXED_COST): Expense[] {
+  return [{ category: cost.name, amount: cost.amount, paidFrom }];
 }
 
 export interface SessionSummary {
   collectedByHolder: Record<HolderId, number>;
-  /** New money that came in for this session. */
+  /** Player fees that came in for this session. Paid by deposit adds 0. */
   collected: number;
-  /** Paid from deposits that were already counted when topped up. */
-  depositUsed: number;
+  /** How many players were paid by a deposit (no money today). */
+  paidByDeposit: number;
   expenses: number;
-  /** Sum of other money in (+) and out (−). */
+  /** Sum of other money in (+) and out (−), deposits and chip-ins included. */
   adjustments: number;
-  /** collected − expenses + adjustments. Matches "total pendapatan" in the old notes. */
+  /** The same, by kind, for the totals card. */
+  otherByKind: Record<OtherMoneyKind, number>;
+  /** collected − expenses + other money. Matches "total pendapatan" in the old notes. */
   net: number;
   /** Came but nobody received their money yet. */
   unpaid: string[];
@@ -99,7 +111,7 @@ export interface SessionSummary {
 
 export function summarizeSession(session: Session): SessionSummary {
   const collectedByHolder: Record<HolderId, number> = {};
-  let depositUsed = 0;
+  let paidByDeposit = 0;
   const unpaid: string[] = [];
   const attended: string[] = [];
 
@@ -109,7 +121,7 @@ export function summarizeSession(session: Session): SessionSummary {
     if (e.paidTo === null) {
       if (!e.noShow) unpaid.push(e.playerId);
     } else if (e.paidTo === DEPOSIT) {
-      depositUsed += e.amount;
+      paidByDeposit++; // counted once, as other money, in the session the deposit was paid
     } else {
       collectedByHolder[e.paidTo] = (collectedByHolder[e.paidTo] ?? 0) + e.amount;
     }
@@ -122,19 +134,20 @@ export function summarizeSession(session: Session): SessionSummary {
   }
 
   let adjustments = 0;
+  const otherByKind: Record<OtherMoneyKind, number> = { DEPOSIT: 0, CHIP_IN: 0, OTHER: 0 };
   for (const a of session.adjustments ?? []) {
     assertSigned(a.amount);
     adjustments += a.amount;
+    otherByKind[a.kind ?? 'OTHER'] += a.amount;
   }
 
   const collected = Object.values(collectedByHolder).reduce((a, b) => a + b, 0);
-  return { collectedByHolder, collected, depositUsed, expenses, adjustments, net: collected - expenses + adjustments, unpaid, attended };
+  return { collectedByHolder, collected, paidByDeposit, expenses, adjustments, otherByKind, net: collected - expenses + adjustments, unpaid, attended };
 }
 
 /** Everything that changes the club's money. */
 export type LedgerEvent =
   | { kind: 'SESSION'; session: Session }
-  | { kind: 'DEPOSIT_TOPUP'; playerId: string; amount: number; paidTo: HolderId }
   /** Moving money between holders (e.g. the kas goes over 2jt and moves to another organizer). Total doesn't change. */
   | { kind: 'TRANSFER'; from: HolderId; to: HolderId; amount: number }
   /** Money leaving the club ("uang keluar"). */
@@ -165,10 +178,6 @@ export function clubBalance(events: LedgerEvent[]): ClubBalance {
         for (const a of ev.session.adjustments ?? []) add(a.paidTo, a.amount);
         break;
       }
-      case 'DEPOSIT_TOPUP':
-        assertAmount(ev.amount);
-        add(ev.paidTo, ev.amount);
-        break;
       case 'TRANSFER':
         assertAmount(ev.amount);
         add(ev.from, -ev.amount);
@@ -189,31 +198,32 @@ export function clubBalance(events: LedgerEvent[]): ClubBalance {
   return { total, byHolder };
 }
 
-/** Every player's deposit balance at once (players with no deposit activity are left out). */
-export function depositBalances(events: LedgerEvent[]): Record<string, number> {
-  const balances: Record<string, number> = {};
-  const add = (playerId: string, n: number) => {
-    balances[playerId] = (balances[playerId] ?? 0) + n;
-  };
-  for (const ev of events.filter(isLive)) {
-    if (ev.kind === 'DEPOSIT_TOPUP') add(ev.playerId, ev.amount);
-    if (ev.kind === 'SESSION') {
-      for (const e of ev.session.entries) if (e.paidTo === DEPOSIT) add(e.playerId, -e.amount);
-    }
-  }
-  return balances;
+/**
+ * Per-holder sums, as the database adds them up (see src/lib/ledger.ts), for live sessions only.
+ * Each is 0 or more except adjustments, which are signed.
+ */
+export interface HolderTotals {
+  /** Session fees paid to a holder (not from a deposit). No-shows who paid count too. */
+  collected: Record<HolderId, number>;
+  expenses: Record<HolderId, number>;
+  adjustments: Record<HolderId, number>;
+  transfersOut: Record<HolderId, number>;
+  transfersIn: Record<HolderId, number>;
+  outflows: Record<HolderId, number>;
 }
 
-/** Top-ups minus sessions paid from the deposit (deleted sessions give it back). */
-export function depositBalance(playerId: string, events: LedgerEvent[]): number {
-  let balance = 0;
-  for (const ev of events.filter(isLive)) {
-    if (ev.kind === 'DEPOSIT_TOPUP' && ev.playerId === playerId) balance += ev.amount;
-    if (ev.kind === 'SESSION') {
-      for (const e of ev.session.entries) {
-        if (e.playerId === playerId && e.paidTo === DEPOSIT) balance -= e.amount;
-      }
-    }
-  }
-  return balance;
+/** The same balance as clubBalance(), from sums instead of every event (test/ledgerSql.test.ts checks this). */
+export function balanceFromTotals(t: HolderTotals): ClubBalance {
+  const byHolder: Record<HolderId, number> = {};
+  const apply = (sums: Record<HolderId, number>, sign: 1 | -1) => {
+    for (const [h, n] of Object.entries(sums)) byHolder[h] = (byHolder[h] ?? 0) + sign * n;
+  };
+  apply(t.collected, 1);
+  apply(t.expenses, -1);
+  apply(t.adjustments, 1);
+  apply(t.transfersOut, -1);
+  apply(t.transfersIn, 1);
+  apply(t.outflows, -1);
+  const total = Object.values(byHolder).reduce((a, b) => a + b, 0);
+  return { total, byHolder };
 }

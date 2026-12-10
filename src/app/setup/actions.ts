@@ -12,7 +12,7 @@ export interface SetupState {
   formError?: string;
 }
 
-const FIELDS: ClubField[] = ['name', 'holderName', 'memberPrice', 'reclubPrice', 'gorCost'];
+const FIELDS: ClubField[] = ['name', 'holderName', 'memberPrice', 'reclubPrice', 'fixedCost'];
 
 export async function createClub(_prev: SetupState, formData: FormData): Promise<SetupState> {
   const session = await auth();
@@ -35,7 +35,7 @@ export async function createClub(_prev: SetupState, formData: FormData): Promise
         ...club,
         organizers: { create: { userId, role: 'OWNER' } },
         // Where payments land when sorting: this organizer's account, and a cash box.
-        holders: { create: [{ name: `${holderName} · transfer` }, { name: 'Cash' }] },
+        holders: { create: [{ name: `${holderName} · transfer` }, { name: 'Cash', kind: 'CASH' }] },
       },
     });
   } catch (error) {

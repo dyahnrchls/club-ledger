@@ -4,11 +4,15 @@
 
 generator client {
   provider = "prisma-client-js"
+  // One SQL query (JOIN) for include/select of relations, instead of one query per relation.
+  previewFeatures = ["relationJoins"]
 }
 
+// DATABASE_URL: the pooled connection the app uses. DIRECT_URL: the direct one, for migrations.
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum PlayerType {
@@ -41,12 +45,17 @@ model Club {
   name        String
   memberPrice Int             @default(20000)
   reclubPrice Int             @default(30000)
-  gorCost     Int             @default(110000)
+  /// The weekly fixed cost every new session starts with, e.g. "GOR" 110000 (court rent).
+  fixedCostName String          @default("GOR")
+  fixedCost   Int             @default(110000) @map("gorCost")
+  /// What a week should bring in (net). Below it, organizers may chip in; skipping is fine.
+  weeklyTarget Int            @default(500000)
   organizers  ClubOrganizer[]
   invites     Invite[]
   holders     Holder[]
   players     Player[]
   sessions    Session[]
+  outflows    Outflow[]
   createdAt   DateTime        @default(now())
 }
 
@@ -71,14 +80,20 @@ model Invite {
 
 /// Where money sits: an organizer's bank account, a cash box, etc.
 /// Named per club, e.g. "Andi · transfer", "Cash".
+/// Where money is kept: an organizer's own account, or the club's cash box.
+enum HolderKind {
+  ORGANIZER
+  CASH
+}
+
 model Holder {
   id        String       @id @default(cuid())
   clubId    String
   name      String
+  kind      HolderKind   @default(ORGANIZER)
   club      Club         @relation(fields: [clubId], references: [id])
   payments  Attendance[]
   expenses  Expense[]
-  topups    DepositTopup[]
   outflows  Outflow[]
   adjustments Adjustment[]
   transfersOut Transfer[] @relation("from")
@@ -91,14 +106,19 @@ model Player {
   name          String
   type          PlayerType     @default(RECLUB)
   priceOverride Int?
+  /// "Aufa +1": a guest someone brings along. Not counted as a player of their own.
+  guestOfId     String?
+  guestOf       Player?        @relation("guestOf", fields: [guestOfId], references: [id])
+  guestPlayers  Player[]       @relation("guestOf")
   club          Club           @relation(fields: [clubId], references: [id])
   aliases       PlayerAlias[]
   attendance    Attendance[]   @relation("attended")
-  topups        DepositTopup[]
+  otherMoney    Adjustment[]
   guests        Attendance[]   @relation("broughtBy")
   createdAt     DateTime       @default(now())
 
   @@index([clubId, name])
+  @@index([guestOfId])
 }
 
 /// Other spellings confirmed by an organizer ("fadisan" → fadhlisan).
@@ -124,7 +144,6 @@ model Session {
   club        Club          @relation(fields: [clubId], references: [id])
   attendance  Attendance[]
   expenses    Expense[]
-  topups      DepositTopup[]
   adjustments Adjustment[]
   auditLogs   AuditLog[]
   createdAt   DateTime      @default(now())
@@ -153,29 +172,15 @@ model Attendance {
   @@unique([sessionId, playerId])
 }
 
+/// Money a session spends. Always taken from the one club balance; holderId is only kept on old rows.
 model Expense {
   id        String   @id @default(cuid())
   sessionId String?
-  category  String   // "GOR", "Photographer", "Subsidy"…
+  category  String   // the weekly cost ("GOR"), "Photographer", "Subsidy"…
   amount    Int
-  holderId  String
+  holderId  String?
   session   Session? @relation(fields: [sessionId], references: [id])
-  holder    Holder   @relation(fields: [holderId], references: [id])
-}
-
-model DepositTopup {
-  id        String   @id @default(cuid())
-  playerId  String
-  holderId  String
-  amount    Int
-  paidAt    DateTime @default(now())
-  /// The session it was paid at, if any (e.g. "ronaldo 120k": 30k for today, 90k into the deposit).
-  sessionId String?
-  player    Player   @relation(fields: [playerId], references: [id])
-  holder    Holder   @relation(fields: [holderId], references: [id])
-  session   Session? @relation(fields: [sessionId], references: [id])
-
-  @@index([playerId])
+  holder    Holder?  @relation(fields: [holderId], references: [id])
 }
 
 /// Moving money between holders. The club total doesn't change.
@@ -189,38 +194,63 @@ model Transfer {
   to       Holder   @relation("to", fields: [toId], references: [id])
 }
 
-/// Money leaving the club ("uang keluar").
+/// Money leaving the club ("uang keluar"). Always taken from the one club balance.
 model Outflow {
   id       String   @id @default(cuid())
-  holderId String
+  clubId   String
+  /// Only on old rows: which organizer's account it left from.
+  holderId String?
   amount   Int
+  /// What for, e.g. "Cicil Uang Rumah".
   note     String
+  /// The day it was spent.
   at       DateTime @default(now())
   /// Set when created by an import (e.g. "legacy"), so the import can be redone.
   source   String?
-  holder   Holder   @relation(fields: [holderId], references: [id])
+  club     Club     @relation(fields: [clubId], references: [id])
+  holder   Holder?  @relation(fields: [holderId], references: [id])
+
+  @@index([clubId, at])
 }
 
-/// Other money in (+) or out (−) that isn't a player's fee or an expense:
-/// chip-ins, subsidies, an opening balance, or a correction to match old notes.
+enum OtherMoneyKind {
+  DEPOSIT // a player paying ahead for several weeks
+  CHIP_IN // an organizer adding money on top of their own fee
+  OTHER   // anything else: a sponsor, a difference to the old notes, an opening balance
+}
+
+/// "Other money" on the session screen: money in (+) or out (−) that isn't a player's fee or
+/// an expense. Counted once, in the session it's on (sessionId null: not tied to a session,
+/// e.g. the opening balance). A deposit is counted here when it's paid; the sessions it
+/// later pays for list the player under "Paid by deposit" and add nothing.
 model Adjustment {
-  id        String   @id @default(cuid())
+  id        String         @id @default(cuid())
+  kind      OtherMoneyKind @default(OTHER)
+  /// Who received the money.
   holderId  String
   /// Signed: positive adds to the club's money, negative takes from it.
   amount    Int
   note      String
-  at        DateTime @default(now())
+  at        DateTime       @default(now())
   sessionId String?
+  /// DEPOSIT: the player who paid it.
+  playerId  String?
+  /// DEPOSIT: how many weeks it's for, when said. Otherwise worked out from the price.
+  weeks     Int?
   source    String?
-  holder    Holder   @relation(fields: [holderId], references: [id])
-  session   Session? @relation(fields: [sessionId], references: [id])
+  holder    Holder         @relation(fields: [holderId], references: [id])
+  session   Session?       @relation(fields: [sessionId], references: [id])
+  player    Player?        @relation(fields: [playerId], references: [id])
 
   @@index([holderId])
+  @@index([playerId])
 }
 
-/// "Sinta moved Nabila from Andi to Sinta · 22:04"
+/// "Sinta moved Nabila from Andi to Sinta · 22:04". Also what Undo reads to put a change back.
 model AuditLog {
   id        String   @id @default(cuid())
+  /// Set on every new row, so a change outside a session (a player, money out) can be undone safely.
+  clubId    String?
   sessionId String?
   actorId   String
   action    String   // "attendance.move", "session.delete", ...
@@ -231,4 +261,5 @@ model AuditLog {
   actor     User     @relation(fields: [actorId], references: [id])
 
   @@index([sessionId, at])
+  @@index([clubId, at])
 }

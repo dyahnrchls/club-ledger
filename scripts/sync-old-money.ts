@@ -30,14 +30,14 @@ const sessions = await prisma.session.findMany({
   include: {
     attendance: true,
     expenses: true,
-    topups: true,
     adjustments: { where: { NOT: { source: SOURCE } } },
   },
 });
 const weeks = sessions.map((s) => {
   const date = s.date.toISOString().slice(0, 10);
   const money = toMoneySession(s.id, date, s.attendance, s.expenses, null, s.adjustments);
-  return { id: s.id, date, net: summarizeSession(money).net, topups: s.topups.reduce((a, t) => a + t.amount, 0) };
+  // Deposits are other money of their session now, so they're already in the net.
+  return { id: s.id, date, net: summarizeSession(money).net, topups: 0 };
 });
 
 const plan = planMoneySync(weeks, config);
@@ -62,7 +62,7 @@ if (!write) {
   const idByDate = new Map(weeks.map((w) => [w.date, w.id]));
   await prisma.$transaction([
     prisma.adjustment.deleteMany({ where: { source: SOURCE, holder: { clubId: owner.clubId } } }),
-    prisma.outflow.deleteMany({ where: { source: SOURCE, holder: { clubId: owner.clubId } } }),
+    prisma.outflow.deleteMany({ where: { source: SOURCE, clubId: owner.clubId } }),
     prisma.adjustment.createMany({
       data: [
         ...plan.corrections.map((c) => ({
@@ -78,7 +78,7 @@ if (!write) {
     }),
     prisma.outflow.createMany({
       data: config.outflows.map((o) => ({
-        holderId: holder.id,
+        clubId: owner.clubId,
         amount: o.amount,
         note: o.note,
         at: new Date(`${o.date}T00:00:00Z`),

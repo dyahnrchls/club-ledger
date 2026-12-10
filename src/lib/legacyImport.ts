@@ -6,7 +6,30 @@
  * organizers, money leaving the club) is added later, week by week.
  */
 import { CASH, DEPOSIT, UNKNOWN, type LegacyEntry, type LegacySession } from '../parse/legacyNotes.ts';
-import type { PlayerType } from '../money.ts';
+import { DEPOSIT as PAID_BY_DEPOSIT, type LedgerEvent, type PlayerType } from '../money.ts';
+
+/**
+ * What a flagged line's money was:
+ * - "topup": all of it into the deposit. The line doesn't count as playing (if they played, they're listed elsewhere).
+ * - "topup+today": today's fee, the rest into the deposit.
+ * - "payment": an ordinary payment of the whole amount for today.
+ */
+export type PaymentChoice = 'topup' | 'topup+today' | 'payment';
+export const PAYMENT_CHOICES: readonly PaymentChoice[] = ['topup', 'topup+today', 'payment'];
+
+/** A line the organizer must answer: a big amount (2× the price or more) or a note about a deposit. */
+export interface FlaggedLine {
+  date: string;
+  /** The line as written, lowercase: the key for its answer in `paymentChoices`. */
+  line: string;
+  player: string;
+  amount: number | null;
+  price: number;
+  reason: 'amount' | 'note';
+  choice: PaymentChoice | null;
+  /** What the old automatic rules would have done, to help answer. */
+  suggested: PaymentChoice | null;
+}
 
 export interface LegacyConfig {
   /** Section key in the notes ("al", "dy", CASH) → account name in the app. */
@@ -25,6 +48,8 @@ export interface LegacyConfig {
   courtHolder: string;
   /** Sessions after this date (ISO) are skipped: written ahead of time. */
   skipAfter?: string;
+  /** Answers for flagged lines: per date, per line as written (lowercase, e.g. "rio 120k"). */
+  paymentChoices?: Record<string, Record<string, PaymentChoice>>;
 }
 
 export interface PlannedEntry {
@@ -40,6 +65,8 @@ export interface PlannedSession {
   date: string;
   entries: PlannedEntry[];
   topups: { player: string; holder: string; amount: number }[];
+  /** An organizer paying more than their own price: the extra is a chip in, by their own account. */
+  chipIns: { player: string; holder: string; amount: number }[];
   expenses: { category: string; amount: number; holder: string }[];
   notes: string[];
 }
@@ -48,7 +75,17 @@ export interface LegacyPlan {
   sessions: PlannedSession[];
   players: { name: string; type: PlayerType }[];
   skipped: { date: string; reason: string }[];
+  /** Every flagged line, answered or not. Unanswered ones are left out of the sessions: don't save until there are none. */
+  flagged: FlaggedLine[];
+  /** Answers in the config that match no flagged line (a typo, or the notes changed). */
+  unusedChoices: { date: string; line: string }[];
 }
+
+/** Flagged lines still waiting for an answer. */
+export const pendingLines = (plan: LegacyPlan) => plan.flagged.filter((f) => f.choice === null);
+
+export const lineKey = (rawName: string) => rawName.trim().toLowerCase().replace(/\s+/g, ' ');
+const DEPOSIT_NOTE = /\bdepo(sit)?\b/i;
 
 const UNPAID = 'unpaid';
 
@@ -106,11 +143,29 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
     return holder;
   };
 
+  // Organizers are the people with their own "<name> · transfer" account: "al 30" is Alyssa.
+  const organizerHolder = new Map(
+    Object.values(config.holders)
+      .filter((h) => / · transfer$/.test(h))
+      .map((h) => [h.replace(/ · transfer$/, '').toLowerCase(), h]),
+  );
+
+  const flagged: FlaggedLine[] = [];
+  const usedChoices = new Set<string>();
+  const choiceFor = (date: string, line: string): PaymentChoice | null => {
+    const c = config.paymentChoices?.[date]?.[line];
+    if (c === undefined) return null;
+    if (!PAYMENT_CHOICES.includes(c)) throw new Error(`${date}: "${line}" has answer "${c}"; use ${PAYMENT_CHOICES.join(', ')}`);
+    usedChoices.add(`${date}\n${line}`);
+    return c;
+  };
+
   const planned = kept.map((s): PlannedSession => {
     const out: PlannedSession = {
       date: s.date,
       entries: [],
       topups: [],
+      chipIns: [],
       expenses: config.courtCost > 0 ? [{ category: 'GOR', amount: config.courtCost, holder: config.courtHolder }] : [],
       notes: [],
     };
@@ -129,13 +184,55 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
       if (where === DEPOSIT) {
         if (attended.has(name)) continue;
         attended.add(name);
-        out.entries.push({ player: name, amount: e.amount ?? price, holder: null, deposit: true, noShow: e.noShow });
+        // Paid by deposit adds nothing: the deposit was counted as other money when it was paid.
+        out.entries.push({ player: name, amount: 0, holder: null, deposit: true, noShow: e.noShow });
         if (/\butang$/.test(e.name)) out.notes.push(`${name}: "utang", counted as paid from deposit`);
         continue;
       }
 
-      // "ronaldo 120k": today's fee, the rest into the deposit. Listed twice: the big one is all deposit.
-      if (where && depositUsers.has(name) && e.amount !== null && e.amount > price) {
+      // An organizer pays the member price for themselves; anything above it is a chip in.
+      const own = organizerHolder.get(name.toLowerCase());
+      if (where && own && e.amount !== null && e.amount > price && !attended.has(name)) {
+        attended.add(name);
+        out.entries.push({ player: name, amount: price, holder: where, deposit: false, noShow: e.noShow });
+        out.chipIns.push({ player: name, holder: own, amount: e.amount - price });
+        out.notes.push(`${name} ${e.amount / 1000}k: ${price / 1000}k own fee + ${(e.amount - price) / 1000}k chip in`);
+        continue;
+      }
+
+      // A big amount, or a note about a deposit: the organizer says what it was.
+      let answeredPayment = false;
+      const reason = !where ? null : e.amount !== null && e.amount >= 2 * price ? 'amount' : e.note && DEPOSIT_NOTE.test(e.note) ? 'note' : null;
+      if (where && reason) {
+        const line = lineKey(e.rawName);
+        const listedTwice = (timesListed.get(name) ?? 0) > 1;
+        const choice = choiceFor(s.date, line);
+        const suggested: PaymentChoice | null =
+          depositUsers.has(name) && (listedTwice || attended.has(name)) ? 'topup' : depositUsers.has(name) || reason === 'note' ? 'topup+today' : null;
+        flagged.push({ date: s.date, line, player: name, amount: e.amount, price, reason, choice, suggested });
+        if (!choice) continue;
+
+        if (choice !== 'payment' && e.amount === null) throw new Error(`${s.date}: "${line}" has no amount to put in the deposit`);
+        if (choice === 'topup') {
+          out.topups.push({ player: name, holder: where, amount: e.amount! });
+          out.notes.push(`${name} ${e.amount! / 1000}k: all into the deposit (your answer)`);
+          continue;
+        }
+        if (choice === 'topup+today') {
+          if (e.amount! <= price) throw new Error(`${s.date}: "${line}" is not more than today’s ${price / 1000}k; pick topup or payment`);
+          if (attended.has(name)) throw new Error(`${s.date}: ${name} is already in today’s session; pick topup for "${line}"`);
+          attended.add(name);
+          out.entries.push({ player: name, amount: price, holder: where, deposit: false, noShow: e.noShow });
+          out.topups.push({ player: name, holder: where, amount: e.amount! - price });
+          out.notes.push(`${name} ${e.amount! / 1000}k: ${price / 1000}k today + ${(e.amount! - price) / 1000}k deposit (your answer)`);
+          continue;
+        }
+        out.notes.push(`${name} ${(e.amount ?? price) / 1000}k: a normal payment (your answer)`);
+        answeredPayment = true; // saved as a normal payment, below
+      }
+
+      // "ronaldo 45k": today's fee, the rest into the deposit. Listed twice: the big one is all deposit.
+      else if (where && depositUsers.has(name) && e.amount !== null && e.amount > price) {
         const listedTwice = (timesListed.get(name) ?? 0) > 1;
         const topup = listedTwice ? e.amount : e.amount - price;
         out.topups.push({ player: name, holder: where, amount: topup });
@@ -147,7 +244,7 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
       }
 
       // Already paid from their deposit today and listed again under an account: they topped it up.
-      if (where && attended.has(name) && depositUsers.has(name)) {
+      if (where && !answeredPayment && attended.has(name) && depositUsers.has(name)) {
         const amount = e.amount ?? price;
         out.topups.push({ player: name, holder: where, amount });
         out.notes.push(`${name} listed again under ${where}: ${amount / 1000}k into the deposit`);
@@ -177,7 +274,41 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
     .sort((a, b) => a.localeCompare(b))
     .map((name) => ({ name, type: typeOf(name.replace(/ \(\d+\)$/, '')) }));
 
-  return { sessions: planned, players, skipped };
+  const unusedChoices = Object.entries(config.paymentChoices ?? {}).flatMap(([date, lines]) =>
+    Object.keys(lines)
+      .filter((line) => !usedChoices.has(`${date}\n${line}`))
+      .map((line) => ({ date, line })),
+  );
+
+  return { sessions: planned, players, skipped, flagged, unusedChoices };
+}
+
+/**
+ * The plan as the app's ledger events, players and accounts by name: what saving it would give,
+ * so depositBalance() and clubBalance() can be checked before anything is written.
+ */
+export function planLedger(plan: LegacyPlan): LedgerEvent[] {
+  return plan.sessions.map(
+    (s): LedgerEvent => ({
+      kind: 'SESSION',
+      session: {
+        id: s.date,
+        date: s.date,
+        entries: s.entries.map((e) => ({
+          playerId: e.player,
+          paidTo: e.deposit ? PAID_BY_DEPOSIT : e.holder,
+          amount: e.amount,
+          noShow: e.noShow,
+        })),
+        expenses: s.expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holder })),
+        // Deposits and chip-ins: other money of the session they were paid at.
+        adjustments: [
+          ...s.topups.map((t) => ({ kind: 'DEPOSIT' as const, amount: t.amount, note: `Deposit ${t.player}`, paidTo: t.holder })),
+          ...s.chipIns.map((c) => ({ kind: 'CHIP_IN' as const, amount: c.amount, note: `Chip in ${c.player}`, paidTo: c.holder })),
+        ],
+      },
+    }),
+  );
 }
 
 export { CASH };

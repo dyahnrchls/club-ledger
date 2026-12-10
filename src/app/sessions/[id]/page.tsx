@@ -4,7 +4,6 @@ import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
 import { formatDay } from '../../../lib/format.ts';
-import { depositBalancesSql } from '../../../lib/ledger.ts';
 import { priceFor } from '../../../money.ts';
 import { timed } from '../../../lib/perf.ts';
 import { BackLink } from '../../BackLink.tsx';
@@ -21,21 +20,19 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   const [{ id }, { edit }] = await Promise.all([params, searchParams]);
   const session = await auth();
   if (!session) redirect('/');
-  const { club, s, deposits, roster, history } = await timed('Session', async () => {
+  const { club, s, roster, history } = await timed('Session', async () => {
     const club = await currentClub(session.user.id);
     if (!club) redirect('/setup');
-    const [s, deposits, roster, history] = await Promise.all([
+    const [s, roster, history] = await Promise.all([
       prisma.session.findFirst({
         where: { id, clubId: club.id, deletedAt: null },
         include: {
-          attendance: { include: { player: { select: { name: true, type: true } } } },
+          attendance: { include: { player: { select: { name: true, type: true, priceOverride: true } } } },
           expenses: { orderBy: { id: 'asc' } },
-          topups: { include: { player: { select: { name: true } } }, orderBy: { paidAt: 'asc' } },
-          adjustments: { orderBy: { at: 'asc' } },
+          adjustments: { orderBy: { at: 'asc' }, include: { player: { select: { name: true } }, holder: { select: { name: true } } } },
           club: { select: { holders: { select: { id: true, name: true } } } },
         },
       }),
-      depositBalancesSql(club.id),
       prisma.player.findMany({
         where: { clubId: club.id },
         select: { id: true, name: true, type: true, priceOverride: true, aliases: { select: { alias: true } } },
@@ -48,7 +45,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         select: { id: true, action: true, before: true, after: true, at: true, actorId: true, actor: { select: { name: true } } },
       }),
     ]);
-    return { club, s, deposits, roster, history };
+    return { club, s, roster, history };
   });
   if (!s) notFound();
 
@@ -110,11 +107,19 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           holderId: a.holderId,
           paidByDeposit: a.paidByDeposit,
           noShow: a.noShow,
+          price: priceFor({ id: a.playerId, ...a.player }, prices),
         }))}
         expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount }))}
-        topups={s.topups.map((t) => ({ id: t.id, playerId: t.playerId, name: t.player.name, amount: t.amount, holderId: t.holderId }))}
-        deposits={deposits}
-        adjustments={s.adjustments.map((a) => ({ id: a.id, amount: a.amount, note: a.note, holderId: a.holderId }))}
+        other={s.adjustments.map((a) => ({
+          id: a.id,
+          kind: a.kind,
+          amount: a.amount,
+          note: a.note,
+          holderId: a.holderId,
+          playerId: a.playerId,
+          who: a.kind === 'DEPOSIT' ? (a.player?.name ?? null) : a.kind === 'CHIP_IN' ? a.holder.name.replace(/\s*·\s*transfer$/i, '') : null,
+          weeks: a.weeks,
+        }))}
       >
         <History
           rows={history.map((h) => ({ ...h, at: h.at.toISOString(), actorName: firstName(h.actor.name) }))}

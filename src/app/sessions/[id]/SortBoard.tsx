@@ -4,9 +4,7 @@ import { useCallback, useOptimistic, useState, useTransition, type FormEvent, ty
 import {
   addExpense,
   addPlayer,
-  addTopup,
   deleteExpense,
-  deleteTopup,
   moveEntries,
   pasteAgain,
   removeEntries,
@@ -18,22 +16,13 @@ import { formatK, formatRupiah } from '../../../lib/format.ts';
 import { applyMove, canMarkPaidNoShow, groupEntries, isPaid, toMoneySession, type HolderRef, type MoveTarget, type SortEntry } from '../../../lib/sort.ts';
 import { normalize } from '../../../match.ts';
 import { summarizeSession } from '../../../money.ts';
-import { DEPOSITS_ENABLED } from '../../../lib/features.ts';
-import { TopupForm } from '../../TopupForm.tsx';
 import { UndoBar, type Undoable } from '../../UndoBar.tsx';
+import { OtherMoney, type OtherRow } from './OtherMoney.tsx';
 
 export interface ExpenseRow {
   id: string;
   category: string;
   amount: number;
-}
-
-export interface TopupRow {
-  id: string;
-  playerId: string;
-  name: string;
-  amount: number;
-  holderId: string;
 }
 
 export interface RosterPlayer {
@@ -53,9 +42,8 @@ interface Props {
   holders: HolderRef[];
   entries: SortEntry[];
   expenses: ExpenseRow[];
-  topups: TopupRow[];
-  deposits: Record<string, number>;
-  adjustments: { id: string; amount: number; note: string; holderId: string }[];
+  /** Other money: deposits, chip-ins and anything else, counted in this session. */
+  other: OtherRow[];
   /** The club's weekly fixed cost, e.g. { name: 'GOR', amount: 110000 }. */
   weeklyCost: { name: string; amount: number };
   /** Everyone in the club, for "+ Add player". */
@@ -72,7 +60,7 @@ const shortName = (h: HolderRef) => h.name.replace(/\s*·\s*transfer$/i, '');
 type Run = (work: () => Promise<ActionResult>, after?: (r: ActionResult) => void) => void;
 
 export function SortBoard(props: Props) {
-  const { sessionId, date, status, editable, holders, entries, expenses, topups, deposits, adjustments, weeklyCost, roster, newPlayerPrice, children } = props;
+  const { sessionId, date, status, editable, holders, entries, expenses, other, weeklyCost, roster, newPlayerPrice, children } = props;
   const [optimistic, applyOptimistic] = useOptimistic(entries, (state: SortEntry[], move: { ids: string[]; target: MoveTarget }) =>
     applyMove(state, move.ids, move.target),
   );
@@ -80,21 +68,12 @@ export function SortBoard(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [topupFor, setTopupFor] = useState<SortEntry | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [change, setChange] = useState<Undoable | null>(null);
   const closeUndo = useCallback(() => setChange(null), []);
 
-  const saved = new Map(entries.map((e) => [e.id, e]));
-  const depositOf = (e: SortEntry) => {
-    const before = saved.get(e.id);
-    return (deposits[e.playerId] ?? 0) + (before?.paidByDeposit ? before.amount : 0) - (e.paidByDeposit ? e.amount : 0);
-  };
-  const topupTotal = topups.reduce((sum, t) => sum + t.amount, 0);
-
   const groups = groupEntries(optimistic, holders);
-  const summary = summarizeSession(toMoneySession(sessionId, date, optimistic, expenses.map((x) => ({ ...x, holderId: null })), null, adjustments));
-  const holderName = new Map(holders.map((h) => [h.id, h.name]));
+  const summary = summarizeSession(toMoneySession(sessionId, date, optimistic, expenses.map((x) => ({ ...x, holderId: null })), null, other));
   const isSelected = (id: string) => selected.includes(id);
   const toggle = (id: string) => {
     setRenaming(null);
@@ -128,22 +107,17 @@ export function SortBoard(props: Props) {
 
   return (
     <>
-      <section className="card-dark" aria-label="Session totals">
-        <div className="totals">
-          <Total label="Collected" value={formatRupiah(summary.collected)} />
-          <Total
-            label={summary.adjustments ? 'Expenses & other' : 'Expenses'}
-            value={`${summary.adjustments - summary.expenses < 0 ? '−' : '+'}${formatRupiah(Math.abs(summary.adjustments - summary.expenses))}`}
-          />
-          <Total label="Net" value={formatRupiah(summary.net)} strong good={summary.net >= 0} />
+      <section className="card-dark" aria-label="Session totals" style={{ gap: 8 }}>
+        <Line label="From players" value={formatRupiah(summary.collected)} />
+        {summary.adjustments !== 0 && <Line label="Other money" value={signedRupiah(summary.adjustments)} />}
+        <Line label={summary.expenses ? 'Expenses' : 'No expenses yet'} value={`−${formatRupiah(summary.expenses)}`} />
+        <div style={{ height: 1, background: '#3a3b3f' }} />
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <span style={{ fontSize: 14, fontWeight: 600 }}>Net</span>
+          <span className="display" style={{ fontSize: 22, color: summary.net >= 0 ? 'var(--good-on-dark)' : '#fca5a5' }}>
+            {signedRupiah(summary.net)}
+          </span>
         </div>
-        {(summary.depositUsed > 0 || topupTotal > 0) && (
-          <div style={{ fontSize: 12, color: 'var(--faint-on-dark)' }}>
-            {[summary.depositUsed > 0 && `${formatRupiah(summary.depositUsed)} paid from deposits`, topupTotal > 0 && `${formatRupiah(topupTotal)} deposit top-ups received`]
-              .filter(Boolean)
-              .join(' · ')}
-          </div>
-        )}
       </section>
 
       {editable ? (
@@ -157,7 +131,6 @@ export function SortBoard(props: Props) {
               {groups.unsorted.map((e) => (
                 <button key={e.id} type="button" className="chip" data-type={e.type} aria-pressed={isSelected(e.id)} onClick={() => toggle(e.id)}>
                   {e.name}
-                  <DepositBadge balance={depositOf(e)} />
                 </button>
               ))}
             </div>
@@ -192,72 +165,25 @@ export function SortBoard(props: Props) {
           editable={editable}
           isSelected={isSelected}
           toggle={toggle}
-          depositOf={depositOf}
         />
       ))}
 
       {groups.deposit.length > 0 && (
         <Group
           title="Paid by deposit"
-          sub="Paid in advance"
-          total={formatRupiah(groups.deposit.reduce((s, e) => s + e.amount, 0))}
+          sub="Already paid earlier · no money today"
           rows={groups.deposit}
           editable={editable}
           isSelected={isSelected}
           toggle={toggle}
-          depositOf={depositOf}
         />
       )}
 
       {groups.absent.length > 0 && (
-        <Group title="Didn’t come" sub="Not counted, nothing owed" rows={groups.absent} editable={editable} isSelected={isSelected} toggle={toggle} depositOf={depositOf} muted />
+        <Group title="Didn’t come" sub="Not counted, nothing owed" rows={groups.absent} editable={editable} isSelected={isSelected} toggle={toggle} muted />
       )}
 
-      {topups.length > 0 && (
-        <section className="group" aria-label="Deposit top-ups">
-          <div className="group-head">
-            <div style={{ flexGrow: 1 }}>
-              <h2 className="display" style={{ fontSize: 16, margin: 0 }}>
-                Deposit top-ups
-              </h2>
-              <div className="small">Money paid in advance for later sessions</div>
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 700 }}>{formatRupiah(topupTotal)}</div>
-          </div>
-          {topups.map((t) => (
-            <div key={t.id} className="group-row" style={{ cursor: 'default' }}>
-              <span style={{ flexGrow: 1 }}>
-                <span style={{ fontWeight: 600 }}>{t.name}</span>
-                <span className="small"> · to {holderName.get(t.holderId) ?? 'unknown'}</span>
-              </span>
-              <span style={{ fontWeight: 600 }}>+{formatRupiah(t.amount)}</span>
-              {editable && <RemoveButton label={`Remove ${t.name}’s top-up`} disabled={pending} onClick={() => run(() => deleteTopup(sessionId, t.id))} />}
-            </div>
-          ))}
-        </section>
-      )}
-
-      {adjustments.length > 0 && (
-        <section className="group" aria-label="Other money">
-          <div className="group-head">
-            <div style={{ flexGrow: 1 }}>
-              <h2 className="display" style={{ fontSize: 16, margin: 0 }}>
-                Other money
-              </h2>
-              <div className="small">Added so this week matches the old notes</div>
-            </div>
-          </div>
-          {adjustments.map((a) => (
-            <div key={a.id} className="group-row" style={{ cursor: 'default' }}>
-              <span style={{ flexGrow: 1 }}>{a.note}</span>
-              <span style={{ fontWeight: 600, color: a.amount < 0 ? 'var(--bad)' : 'var(--good)' }}>
-                {a.amount < 0 ? '−' : '+'}
-                {formatRupiah(Math.abs(a.amount))}
-              </span>
-            </div>
-          ))}
-        </section>
-      )}
+      <OtherMoney sessionId={sessionId} rows={other} holders={holders} roster={roster} editable={editable} run={run} pending={pending} />
 
       <Expenses sessionId={sessionId} expenses={expenses} weeklyCost={weeklyCost} editable={editable} run={run} pending={pending} />
 
@@ -275,24 +201,7 @@ export function SortBoard(props: Props) {
 
       {editable && (
         <div className="footer-bar">
-          {topupFor ? (
-            <TopupForm
-              name={topupFor.name}
-              price={topupFor.amount}
-              balance={depositOf(topupFor)}
-              holders={holders}
-              defaultHolderId={topupFor.holderId}
-              hint={`Today’s ${formatK(topupFor.amount)} is sorted as usual; this is the extra paid in advance.`}
-              pending={pending}
-              onCancel={() => setTopupFor(null)}
-              onSubmit={(input) =>
-                run(
-                  () => addTopup(sessionId, { playerId: topupFor.playerId, ...input }),
-                  (r) => !r.error && setTopupFor(null),
-                )
-              }
-            />
-          ) : renaming && chosen.length === 1 ? (
+          {renaming && chosen.length === 1 ? (
             <RenameForm
               entry={chosen[0]!}
               pending={pending}
@@ -323,11 +232,9 @@ export function SortBoard(props: Props) {
                     {shortName(h)}
                   </button>
                 ))}
-                {DEPOSITS_ENABLED && (
-                  <button type="button" className="move move-deposit" onClick={() => move({ kind: 'deposit' })}>
-                    Deposit
-                  </button>
-                )}
+                <button type="button" className="move move-deposit" onClick={() => move({ kind: 'deposit' })}>
+                  Deposit
+                </button>
                 <button type="button" className="move" onClick={() => move({ kind: 'absent' })}>
                   Didn’t come
                 </button>
@@ -339,18 +246,6 @@ export function SortBoard(props: Props) {
                 {canMarkPaidNoShow(optimistic, selected) && (
                   <button type="button" className="move" onClick={() => move({ kind: 'paidNoShow' })}>
                     Paid, didn’t come
-                  </button>
-                )}
-                {DEPOSITS_ENABLED && chosen.length === 1 && (
-                  <button
-                    type="button"
-                    className="move"
-                    onClick={() => {
-                      setTopupFor(chosen[0]!);
-                      setSelected([]);
-                    }}
-                  >
-                    Top up deposit
                   </button>
                 )}
               </div>
@@ -528,26 +423,14 @@ function RenameForm({ entry, pending, onCancel, onSubmit }: { entry: SortEntry; 
   );
 }
 
-function Total({ label, value, strong, good }: { label: string; value: string; strong?: boolean; good?: boolean }) {
-  return (
-    <div>
-      <div className="label" style={{ fontSize: 12 }}>
-        {label}
-      </div>
-      <div className={strong ? 'display' : undefined} style={{ fontSize: strong ? 20 : 15, fontWeight: 700, color: strong ? (good ? 'var(--good-on-dark)' : '#fca5a5') : undefined }}>
-        {value}
-      </div>
-    </div>
-  );
-}
+const signedRupiah = (n: number) => `${n < 0 ? '−' : '+'}${formatRupiah(Math.abs(n))}`;
 
-function DepositBadge({ balance }: { balance: number }) {
-  if (!DEPOSITS_ENABLED || balance === 0) return null;
+function Line({ label, value }: { label: string; value: string }) {
   return (
-    <span className="dep-badge" data-negative={balance < 0 ? 'true' : undefined} title="Deposit balance">
-      Dep {balance < 0 ? '−' : ''}
-      {formatK(Math.abs(balance))}
-    </span>
+    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14 }}>
+      <span style={{ color: 'var(--muted-on-dark)' }}>{label}</span>
+      <span>{value}</span>
+    </div>
   );
 }
 
@@ -561,7 +444,6 @@ function Group({
   editable,
   isSelected,
   toggle,
-  depositOf,
   muted,
 }: {
   title: string;
@@ -571,7 +453,6 @@ function Group({
   editable: boolean;
   isSelected: (id: string) => boolean;
   toggle: (id: string) => void;
-  depositOf: (e: SortEntry) => number;
   muted?: boolean;
 }) {
   const [all, setAll] = useState(false);
@@ -590,12 +471,10 @@ function Group({
       {shown.map((e) => {
         const content = (
           <>
-            <span style={{ flexGrow: 1, textAlign: 'left' }}>
-              {e.name}
-              <DepositBadge balance={depositOf(e)} />
-            </span>
+            <span style={{ flexGrow: 1, textAlign: 'left' }}>{e.name}</span>
             <Tag entry={e} />
-            <span style={{ minWidth: 44, textAlign: 'right', fontWeight: 600 }}>{formatK(e.amount)}</span>
+            {/* Paid by deposit: no amount, it was counted when the deposit was paid. */}
+            <span style={{ minWidth: 44, textAlign: 'right', fontWeight: 600 }}>{e.paidByDeposit ? '' : formatK(e.amount)}</span>
           </>
         );
         return editable ? (

@@ -3,7 +3,11 @@ import { parseLegacyNotes } from '../src/parse/legacyNotes.ts';
 import {
   pendingLines, planLedger, planLegacyImport, playerName, type LegacyConfig, type PaymentChoice,
 } from '../src/lib/legacyImport.ts';
-import { clubBalance, depositBalance } from '../src/money.ts';
+import { clubBalance, summarizeSession, type LedgerEvent } from '../src/money.ts';
+
+/** Deposits counted as other money in the planned sessions. */
+const depositIn = (events: LedgerEvent[]) =>
+  events.reduce((sum, e) => sum + (e.kind === 'SESSION' ? summarizeSession(e.session).otherByKind.DEPOSIT : 0), 0);
 
 const notes = `
 Basket, 5 Desember 2026
@@ -104,7 +108,7 @@ describe('planLegacyImport', () => {
   it('sorts payments by account, deposit, and splits a big payment into fee + top-up', () => {
     const dec5 = session('2026-12-05');
     expect(dec5.entries).toEqual([
-      { player: 'Rio', amount: 30_000, holder: null, deposit: true, noShow: false },
+      { player: 'Rio', amount: 0, holder: null, deposit: true, noShow: false }, // paid by deposit: no amount
       { player: 'Hendra', amount: 30_000, holder: 'Andi · transfer', deposit: false, noShow: false },
       { player: 'Tia', amount: 20_000, holder: 'Andi · transfer', deposit: false, noShow: false },
       { player: 'Bimo +1', amount: 30_000, holder: 'Andi · transfer', deposit: false, noShow: false },
@@ -122,7 +126,7 @@ describe('planLegacyImport', () => {
   it('handles "utang", unheaded lists, per-name overrides and no-shows', () => {
     const nov28 = session('2026-11-28');
     const by = Object.fromEntries(nov28.entries.map((e) => [e.player, e]));
-    expect(by.Rio).toMatchObject({ deposit: true, amount: 30_000 });
+    expect(by.Rio).toMatchObject({ deposit: true, amount: 0 });
     expect(nov28.topups).toEqual([
       { player: 'Rio', holder: 'Andi · transfer', amount: 60_000 },
       { player: 'Rio', holder: 'Andi · transfer', amount: 30_000 },
@@ -168,7 +172,7 @@ describe('big amounts and deposit notes', () => {
     expect(s.entries.find((e) => e.player === 'Rio')).toBeUndefined();
     expect(s.topups).toEqual([{ player: 'Rio', holder: andi, amount: 120_000 }]);
     const events = planLedger(plan);
-    expect(depositBalance('Rio', events)).toBe(120_000);
+    expect(depositIn(events)).toBe(120_000); // counted once, as other money of this session
     expect(clubBalance(events).byHolder[andi]).toBe(30_000 + 45_000 + 120_000);
     expect(pendingLines(plan).map((f) => f.player)).toEqual(['Tia']);
   });
@@ -179,7 +183,7 @@ describe('big amounts and deposit notes', () => {
     expect(s.entries.find((e) => e.player === 'Rio')).toEqual({ player: 'Rio', amount: 30_000, holder: andi, deposit: false, noShow: false });
     expect(s.topups).toEqual([{ player: 'Rio', holder: andi, amount: 90_000 }]);
     const events = planLedger(plan);
-    expect(depositBalance('Rio', events)).toBe(90_000);
+    expect(depositIn(events)).toBe(90_000);
     expect(clubBalance(events).byHolder[andi]).toBe(30_000 + 45_000 + 120_000);
   });
 
@@ -189,7 +193,7 @@ describe('big amounts and deposit notes', () => {
     expect(s.entries.find((e) => e.player === 'Rio')).toEqual({ player: 'Rio', amount: 120_000, holder: andi, deposit: false, noShow: false });
     expect(s.entries.find((e) => e.player === 'Tia')).toMatchObject({ amount: 30_000, holder: andi });
     expect(s.topups).toEqual([]);
-    expect(depositBalance('Rio', planLedger(plan))).toBe(0);
+    expect(depositIn(planLedger(plan))).toBe(0);
     expect(pendingLines(plan)).toEqual([]);
   });
 
@@ -200,7 +204,7 @@ describe('big amounts and deposit notes', () => {
     );
     expect(plan.flagged[0]!.suggested).toBe('topup');
     expect(plan.sessions[0]!.topups).toEqual([]);
-    expect(plan.sessions[0]!.entries.map((e) => [e.player, e.amount, e.deposit])).toEqual([['Rio', 30_000, true], ['Rio (2)', 60_000, false]]);
+    expect(plan.sessions[0]!.entries.map((e) => [e.player, e.amount, e.deposit])).toEqual([['Rio', 0, true], ['Rio (2)', 60_000, false]]);
   });
 
   it('refuses answers that can’t be right, and reports ones that match nothing', () => {

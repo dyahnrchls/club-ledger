@@ -2,37 +2,26 @@
  * The pages add money up in SQL (src/lib/ledger.ts); src/money.ts stays the source of truth.
  * This runs both on the same data in a real Postgres (PGlite, in memory) and checks they agree.
  */
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
-import { PrismaPGlite } from 'pglite-prisma-adapter';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createClient, type Db } from '../src/lib/db.ts';
-import { clubBalanceSql, clubLedger, depositBalancesSql } from '../src/lib/ledger.ts';
+import type { Db } from '../src/lib/db.ts';
+import { clubBalanceSql, clubLedger, depositsByPlayer } from '../src/lib/ledger.ts';
 import { attendanceCounts } from '../src/lib/players.ts';
 import { playerStats } from '../src/attendance.ts';
-import { clubBalance, depositBalances } from '../src/money.ts';
+import { clubBalance } from '../src/money.ts';
+import { testDb } from './helpers/pglite.ts';
 
-let pg: PGlite;
 let db: Db;
+let close: () => Promise<void>;
 
 const CLUB = 'club';
 const OTHER = 'other';
 
 beforeAll(async () => {
-  pg = new PGlite();
-  const dir = join(import.meta.dirname, '../prisma/migrations');
-  for (const m of readdirSync(dir).filter((f) => !f.includes('.')).sort()) {
-    await pg.exec(readFileSync(join(dir, m, 'migration.sql'), 'utf8'));
-  }
-  db = createClient({ adapter: new PrismaPGlite(pg) });
+  ({ db, close } = await testDb());
   await seed(db);
 }, 60_000);
 
-afterAll(async () => {
-  await db?.$disconnect();
-  await pg?.close();
-});
+afterAll(async () => close?.());
 
 async function seed(db: Db) {
   await db.user.create({ data: { id: 'u', email: 'u@example.com', name: 'U', googleId: 'g' } });
@@ -63,16 +52,16 @@ async function seed(db: Db) {
   const rows: Row[] = [
     { s: 's1', p: 'tia', amount: 20_000, holderId: 'andi' },
     { s: 's1', p: 'bagas', amount: 30_000, holderId: 'sinta' },
-    { s: 's1', p: 'rio', amount: 30_000, deposit: true },
+    { s: 's1', p: 'rio', amount: 0, deposit: true },
     { s: 's1', p: 'nabila', amount: 30_000 }, // came, not sorted yet: unpaid
     { s: 's2', p: 'tia', amount: 20_000, holderId: 'cash' },
     { s: 's2', p: 'bagas', amount: 30_000, holderId: 'andi', noShow: true }, // paid, didn't come
-    { s: 's2', p: 'rio', amount: 30_000, deposit: true },
+    { s: 's2', p: 'rio', amount: 0, deposit: true },
     { s: 's2', p: 'budi', amount: 30_000, noShow: true }, // didn't come, didn't pay
     { s: 's3', p: 'tia', amount: 20_000, holderId: 'sinta' },
     { s: 's3', p: 'nabila', amount: 35_000, holderId: 'andi' },
     { s: 'gone', p: 'tia', amount: 20_000, holderId: 'andi' },
-    { s: 'gone', p: 'rio', amount: 30_000, deposit: true },
+    { s: 'gone', p: 'rio', amount: 0, deposit: true },
     { s: 'elsewhere', p: 'stranger', amount: 30_000, holderId: 'x' },
   ];
   await db.attendance.createMany({
@@ -88,26 +77,12 @@ async function seed(db: Db) {
 
   await db.expense.createMany({
     data: [
-      { sessionId: 's1', category: 'GOR', amount: 110_000, holderId: 'andi' },
+      { sessionId: 's1', category: 'GOR', amount: 110_000 }, // from the club balance: no account
       { sessionId: 's2', category: 'GOR', amount: 110_000, holderId: 'sinta' },
       { sessionId: 's3', category: 'Photographer', amount: 50_000, holderId: 'cash' },
       { sessionId: 'gone', category: 'GOR', amount: 110_000, holderId: 'andi' },
       { sessionId: 'elsewhere', category: 'GOR', amount: 110_000, holderId: 'x' },
       { sessionId: null, category: 'Not tied to a session', amount: 9_000, holderId: 'cash' }, // the ledger only reads session expenses
-    ],
-  });
-  await db.depositTopup.createMany({
-    data: [
-      { playerId: 'rio', holderId: 'andi', amount: 120_000, sessionId: 's1' },
-      { playerId: 'tia', holderId: 'cash', amount: 40_000 },
-      { playerId: 'stranger', holderId: 'x', amount: 60_000 },
-    ],
-  });
-  await db.depositCorrection.createMany({
-    data: [
-      { playerId: 'rio', amount: -15_000, note: 'Checked with Rio', actorId: 'u' },
-      { playerId: 'nabila', amount: 30_000, note: 'Paid ahead, never written down', actorId: 'u' },
-      { playerId: 'stranger', amount: 5_000, note: 'other club', actorId: 'u' },
     ],
   });
   await db.transfer.createMany({
@@ -121,7 +96,10 @@ async function seed(db: Db) {
     data: [
       { holderId: 'cash', amount: 500_000, note: 'Opening balance' },
       { holderId: 'andi', amount: -12_000, note: 'Correction', sessionId: 's2' },
-      { holderId: 'sinta', amount: 10_000, note: 'Chip-in', sessionId: 's3' },
+      { holderId: 'sinta', amount: 10_000, note: 'Chip in', sessionId: 's3', kind: 'CHIP_IN' },
+      { holderId: 'andi', amount: 120_000, note: 'Deposit', sessionId: 's1', kind: 'DEPOSIT', playerId: 'rio', weeks: 4 },
+      { holderId: 'cash', amount: 40_000, note: 'Deposit', sessionId: 's2', kind: 'DEPOSIT', playerId: 'tia' },
+      { holderId: 'andi', amount: 60_000, note: 'Deposit', sessionId: 'gone', kind: 'DEPOSIT', playerId: 'nabila' }, // deleted session
       { holderId: 'andi', amount: 99_000, note: 'On a deleted session', sessionId: 'gone' },
       { holderId: 'x', amount: 7, note: 'other club' },
     ],
@@ -134,14 +112,20 @@ describe('SQL sums match src/money.ts', () => {
     const actual = await clubBalanceSql(CLUB, db);
     expect(actual).toEqual(expected);
     // Sanity check that the data exercises real numbers, worked out by hand.
-    expect(expected.total).toBe(20_000 + 30_000 + 20_000 + 30_000 + 20_000 + 35_000 - 270_000 + 160_000 - 25_000 + 500_000 - 12_000 + 10_000);
+    // Sanity check that the data exercises real numbers, worked out by hand. Deposits count once, as other money.
+    expect(expected.total).toBe(
+      20_000 + 30_000 + 20_000 + 30_000 + 20_000 + 35_000 - 270_000 + 160_000 /* deposits */ - 25_000 + 500_000 - 12_000 + 10_000,
+    );
+    expect(expected.byHolder['CLUB']).toBe(-110_000); // an expense with no account comes from the club balance
   });
 
-  it('deposit balances equal depositBalances()', async () => {
-    const expected = depositBalances(await clubLedger(CLUB, db));
-    expect(await depositBalancesSql(CLUB, db)).toEqual(expected);
-    // Rio: 120k − 30k − 30k (the deleted session's use is given back) − 15k correction. Nabila: a correction only.
-    expect(expected).toEqual({ rio: 45_000, tia: 40_000, nabila: 30_000 });
+  it('deposits by player: live sessions only, with the sessions paid by deposit', async () => {
+    const { deposits, usedDates } = await depositsByPlayer(CLUB, db);
+    expect(Object.fromEntries(deposits)).toEqual({
+      rio: [{ amount: 120_000, weeks: 4, date: '2026-11-07', holderId: 'andi' }],
+      tia: [{ amount: 40_000, weeks: null, date: '2026-11-14', holderId: 'cash' }],
+    });
+    expect(Object.fromEntries(usedDates)).toEqual({ rio: ['2026-11-07', '2026-11-14'].sort() });
   });
 
   it('player counts equal playerStats()', async () => {

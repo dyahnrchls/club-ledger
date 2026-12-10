@@ -1,56 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { correctionAmount, depositHistory, type DepositInput } from '../src/lib/deposit.ts';
-import { DEPOSIT, depositBalance, type LedgerEvent } from '../src/money.ts';
+import { depositStatus, playersWithDeposit, weeksFor, weeksText } from '../src/lib/deposit.ts';
 
-const input: DepositInput = {
-  topups: [
-    { id: 't1', date: '2026-11-14', amount: 60_000, holderId: 'andi', imported: true },
-    { id: 't2', date: '2026-11-28', amount: 120_000, holderId: 'andi', imported: false },
-  ],
-  uses: [
-    { sessionId: 's1', date: '2026-11-14', amount: 30_000, noShow: false, imported: true },
-    { sessionId: 's2', date: '2026-11-28', amount: 30_000, noShow: true, imported: false },
-    { sessionId: 's3', date: '2026-12-05', amount: 30_000, noShow: false, imported: false },
-  ],
-  corrections: [{ id: 'c1', date: '2026-12-06T10:00:00.000Z', amount: -30_000, note: 'Checked with Rio', by: 'Andi' }],
-};
+describe('simple deposits: N of W weeks, no balance', () => {
+  // As in the design: Ronaldo pays 120k for 4 weeks on 28 Nov; 28 Nov (didn't come) and 5 Dec paid by deposit.
+  const ronaldo = [{ amount: 120_000, weeks: 4, date: '2026-11-28' }];
 
-describe('depositHistory', () => {
-  const { balance, lines } = depositHistory(input);
-
-  it('ends at the same balance as depositBalance()', () => {
-    const events: LedgerEvent[] = [
-      ...input.topups.map((t): LedgerEvent => ({ kind: 'DEPOSIT_TOPUP', playerId: 'rio', amount: t.amount, paidTo: t.holderId })),
-      ...input.corrections.map((c): LedgerEvent => ({ kind: 'DEPOSIT_CORRECTION', playerId: 'rio', amount: c.amount, note: c.note })),
-      ...input.uses.map((u): LedgerEvent => ({
-        kind: 'SESSION',
-        session: { id: u.sessionId, date: u.date, entries: [{ playerId: 'rio', paidTo: DEPOSIT, amount: u.amount, noShow: u.noShow }], expenses: [] },
-      })),
-    ];
-    expect(balance).toBe(depositBalance('rio', events));
-    expect(balance).toBe(60_000);
+  it('counts the weeks used from the sessions paid by deposit since it was paid', () => {
+    const status = depositStatus(ronaldo, ['2026-11-14', '2026-11-28', '2026-12-05'], 30_000)!;
+    expect(status).toMatchObject({ weeks: 4, used: 2, left: 2, guessed: false });
+    expect(weeksText(status)).toBe('2 of 4 weeks used');
   });
 
-  it('lists newest first with the balance after each line; a top-up comes before that day’s use', () => {
-    expect(lines.map((l) => [l.id, l.amount, l.balance])).toEqual([
-      ['c1', -30_000, 60_000],
-      ['use-s3', -30_000, 90_000],
-      ['use-s2', -30_000, 120_000],
-      ['t2', 120_000, 150_000],
-      ['use-s1', -30_000, 30_000],
-      ['t1', 60_000, 60_000],
+  it('uses the latest deposit', () => {
+    const status = depositStatus([...ronaldo, { amount: 60_000, weeks: null, date: '2026-12-12' }], ['2026-12-05', '2026-12-12'], 30_000)!;
+    expect(status).toMatchObject({ last: { date: '2026-12-12' }, weeks: 2, used: 1, left: 1, guessed: true });
+  });
+
+  it('works out the weeks from the price when not said', () => {
+    expect(weeksFor({ amount: 120_000, weeks: null }, 30_000)).toBe(4);
+    expect(weeksFor({ amount: 15_000, weeks: null }, 30_000)).toBe(1); // at least one
+    expect(weeksFor({ amount: 50_000, weeks: 0 }, 0)).toBe(1);
+    expect(weeksText({ used: 0, weeks: 1 })).toBe('0 of 1 week used');
+  });
+
+  it('no deposit, no section', () => {
+    expect(depositStatus([], ['2026-12-05'], 30_000)).toBeNull();
+  });
+
+  it('players with weeks left go to "Paid by deposit" on import', () => {
+    const deposits = new Map([
+      ['ronaldo', ronaldo],
+      ['done', [{ amount: 60_000, weeks: 2, date: '2026-11-21' }]],
     ]);
-  });
-
-  it('keeps which lines were imported', () => {
-    expect(lines.filter((l) => l.kind !== 'correction' && l.imported).map((l) => l.id)).toEqual(['use-s1', 't1']);
-  });
-});
-
-describe('correctionAmount', () => {
-  it('is the one signed line that makes the balance right', () => {
-    expect(correctionAmount(90_000, 60_000)).toBe(-30_000);
-    expect(correctionAmount(-30_000, 0)).toBe(30_000);
-    expect(correctionAmount(60_000, 60_000)).toBeNull();
+    const used = new Map([
+      ['ronaldo', ['2026-11-28', '2026-12-05']],
+      ['done', ['2026-11-21', '2026-11-28']],
+    ]);
+    expect([...playersWithDeposit(deposits, used, () => 30_000)]).toEqual(['ronaldo']);
   });
 });

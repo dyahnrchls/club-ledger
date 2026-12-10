@@ -12,7 +12,7 @@ import { parseReclub } from '../parse/reclub.ts';
 import { formatDay } from './format.ts';
 import { groupLabel, summary as describeChange, targetLabel } from './history.ts';
 import { planRepaste, repasteSummary } from './repaste.ts';
-import { isPaid, movePatch, type MoveTarget } from './sort.ts';
+import { amountAfterMove, isPaid, movePatch, type MoveTarget } from './sort.ts';
 
 export interface Actor {
   userId: string;
@@ -36,13 +36,13 @@ const ENTRY = { id: true, sessionId: true, playerId: true, amount: true, holderI
 type EntryRow = { id: string; sessionId: string; playerId: string; amount: number; holderId: string | null; paidByDeposit: boolean; noShow: boolean; broughtById: string | null };
 type NamedEntry = EntryRow & { name: string };
 
-async function ownSession(db: Db, actor: Actor, sessionId: string) {
+export async function ownSession(db: Db, actor: Actor, sessionId: string) {
   const s = await db.session.findFirst({ where: { id: sessionId, clubId: actor.clubId, deletedAt: null }, select: { id: true, date: true } });
   if (!s) throw new OpError('This session was deleted or isn’t part of your club.');
   return s;
 }
 
-async function holderNames(db: Db, clubId: string) {
+export async function holderNames(db: Db, clubId: string) {
   const holders = await db.holder.findMany({ where: { clubId }, select: { id: true, name: true } });
   const map = new Map(holders.map((h) => [h.id, h.name]));
   return (id: string) => map.get(id);
@@ -79,13 +79,23 @@ export async function moveEntries(db: Db, actor: Actor, sessionId: string, ids: 
   const entries = target.kind === 'paidNoShow' ? all.filter((e) => isPaid(e)) : all;
   if (entries.length === 0) throw new OpError('Nobody selected has paid yet.');
 
-  const before = { entries: entries.map(({ id, name, holderId, paidByDeposit, noShow }) => ({ id, name, holderId, paidByDeposit, noShow })) };
+  // Into "Paid by deposit": no amount. Out of it: their price today.
+  const [prices, players] = await Promise.all([
+    clubPrices(db, actor.clubId),
+    db.player.findMany({ where: { id: { in: entries.map((e) => e.playerId) } }, select: { id: true, name: true, type: true, priceOverride: true } }),
+  ]);
+  const priceOf = new Map(players.map((p) => [p.id, priceFor(p, prices)]));
+
+  const before = { entries: entries.map(({ id, name, holderId, paidByDeposit, noShow, amount }) => ({ id, name, holderId, paidByDeposit, noShow, amount })) };
   const after = { ids: entries.map((e) => e.id), names: entries.map((e) => e.name), target };
   const audit = await db.$transaction(async (tx) => {
-    await tx.attendance.updateMany({
-      where: { sessionId: s.id, id: { in: after.ids } },
-      data: target.kind === 'paidNoShow' ? { noShow: true } : movePatch(target),
-    });
+    for (const e of entries) {
+      const amount = amountAfterMove({ ...e, price: priceOf.get(e.playerId) }, target);
+      await tx.attendance.update({
+        where: { id: e.id },
+        data: target.kind === 'paidNoShow' ? { noShow: true } : { ...movePatch(target), amount },
+      });
+    }
     return tx.auditLog.create({ data: { clubId: actor.clubId, sessionId: s.id, actorId: actor.userId, action: 'attendance.move', before, after } });
   });
   return { auditId: audit.id, summary: describeChange({ action: 'attendance.move', before, after }, ctxFor(holderName)) };
@@ -321,7 +331,10 @@ export async function undo(db: Db, actor: Actor, auditId: string, now = new Date
       switch (row.action) {
         case 'attendance.move':
           for (const e of asList<NamedEntry>(before.entries)) {
-            await tx.attendance.updateMany({ where: { id: e.id }, data: { holderId: e.holderId, paidByDeposit: e.paidByDeposit, noShow: e.noShow } });
+            await tx.attendance.updateMany({
+              where: { id: e.id },
+              data: { holderId: e.holderId, paidByDeposit: e.paidByDeposit, noShow: e.noShow, ...(typeof e.amount === 'number' ? { amount: e.amount } : {}) },
+            });
           }
           break;
         case 'attendance.add':

@@ -174,7 +174,8 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
       if (where === DEPOSIT) {
         if (attended.has(name)) continue;
         attended.add(name);
-        out.entries.push({ player: name, amount: e.amount ?? price, holder: null, deposit: true, noShow: e.noShow });
+        // Paid by deposit adds nothing: the deposit was counted as other money when it was paid.
+        out.entries.push({ player: name, amount: 0, holder: null, deposit: true, noShow: e.noShow });
         if (/\butang$/.test(e.name)) out.notes.push(`${name}: "utang", counted as paid from deposit`);
         continue;
       }
@@ -267,8 +268,8 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
  * so depositBalance() and clubBalance() can be checked before anything is written.
  */
 export function planLedger(plan: LegacyPlan): LedgerEvent[] {
-  return plan.sessions.flatMap((s): LedgerEvent[] => [
-    {
+  return plan.sessions.map(
+    (s): LedgerEvent => ({
       kind: 'SESSION',
       session: {
         id: s.date,
@@ -280,10 +281,11 @@ export function planLedger(plan: LegacyPlan): LedgerEvent[] {
           noShow: e.noShow,
         })),
         expenses: s.expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holder })),
+        // Deposits: other money of the session they were paid at.
+        adjustments: s.topups.map((t) => ({ kind: 'DEPOSIT' as const, amount: t.amount, note: `Deposit ${t.player}`, paidTo: t.holder })),
       },
-    },
-    ...s.topups.map((t): LedgerEvent => ({ kind: 'DEPOSIT_TOPUP', playerId: t.player, amount: t.amount, paidTo: t.holder })),
-  ]);
+    }),
+  );
 }
 
 export { CASH };

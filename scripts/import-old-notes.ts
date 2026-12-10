@@ -15,7 +15,6 @@ import { readFileSync } from 'node:fs';
 import { PrismaClient } from '@prisma/client';
 import { parseLegacyNotes } from '../src/parse/legacyNotes.ts';
 import { pendingLines, planLedger, planLegacyImport, type LegacyConfig } from '../src/lib/legacyImport.ts';
-import { depositBalances } from '../src/money.ts';
 
 const [notesFile = 'data/old-notes.txt', configFile = 'data/old-notes-config.json'] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const write = process.argv.includes('--write');
@@ -61,15 +60,12 @@ console.log(`\n${plan.sessions.length} sessions, ${plan.players.length} players 
 
 // ---- Lines that need your answer ----
 if (plan.flagged.length) {
-  const deposits = depositBalances(planLedger(plan));
   console.log(`\nBig amounts and deposit notes (${plan.flagged.length}):`);
   for (const f of plan.flagged) {
     const why = f.reason === 'amount' ? `${f.amount! / f.price}× the ${k(f.price)} price` : 'note mentions a deposit';
     const answer = f.choice ? `→ ${f.choice}` : `NEEDS AN ANSWER${f.suggested ? ` (likely ${f.suggested})` : ''}`;
     console.log(`  ${f.date}  "${f.line}"  ${why}  ${answer}`);
   }
-  const shown = [...new Set(plan.flagged.filter((f) => f.choice).map((f) => f.player))];
-  if (shown.length) console.log(`  Deposits after import: ${shown.map((p) => `${p} ${k(deposits[p] ?? 0)}`).join(', ')}`);
 }
 for (const u of plan.unusedChoices) console.log(`  paymentChoices ${u.date} "${u.line}" matches no flagged line: check the spelling`);
 
@@ -121,18 +117,23 @@ if (!write) {
             })),
           },
         },
-        expenses: { createMany: { data: s.expenses.map((x) => ({ category: x.category, amount: x.amount, holderId: hid(x.holder) })) } },
-        topups: {
+        // Expenses come from the one club balance: no account.
+        expenses: { createMany: { data: s.expenses.map((x) => ({ category: x.category, amount: x.amount })) } },
+        // Deposits are other money, counted once in this session.
+        adjustments: {
           createMany: {
             data: s.topups.map((t) => ({
+              kind: 'DEPOSIT' as const,
               playerId: pid(t.player),
               holderId: hid(t.holder),
               amount: t.amount,
-              paidAt: new Date(`${s.date}T00:00:00Z`),
+              note: 'Deposit',
+              at: new Date(`${s.date}T00:00:00Z`),
+              source: 'legacy-deposit', // not 'legacy': sync-old-money.ts replaces those
             })),
           },
         },
-        auditLogs: { create: { actorId: owner.userId, action: 'session.import.legacy', after: { notes: s.notes } } },
+        auditLogs: { create: { clubId: club.id, actorId: owner.userId, action: 'session.import.legacy', after: { notes: s.notes } } },
       },
     });
     process.stdout.write('.');

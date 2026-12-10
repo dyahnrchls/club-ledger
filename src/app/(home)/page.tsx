@@ -3,11 +3,11 @@ import { redirect } from 'next/navigation';
 import { auth, signOut } from '../../auth.ts';
 import { currentClub } from '../../lib/club.ts';
 import { prisma } from '../../lib/db.ts';
-import { clubBalanceSql, depositBalancesSql } from '../../lib/ledger.ts';
+import { clubBalanceSql } from '../../lib/ledger.ts';
 import { clubPlayerCounts } from '../../lib/players.ts';
 import { toMoneySession } from '../../lib/sort.ts';
 import { timed } from '../../lib/perf.ts';
-import { DEPOSITS_ENABLED, HISTORY_MONEY_COMPLETE } from '../../lib/features.ts';
+import { HISTORY_MONEY_COMPLETE } from '../../lib/features.ts';
 import { quietRegulars } from '../../attendance.ts';
 import { summarizeSession } from '../../money.ts';
 import { formatDay, formatRupiah } from '../../lib/format.ts';
@@ -21,9 +21,8 @@ async function loadHome(userId: string) {
   const club = await currentClub(userId);
   if (!club) redirect('/setup');
 
-  const [balance, deposits, players, outflows, organizers, sessions, deleted] = await Promise.all([
+  const [balance, players, outflows, organizers, sessions, deleted] = await Promise.all([
     clubBalanceSql(club.id),
-    DEPOSITS_ENABLED ? depositBalancesSql(club.id) : ({} as Record<string, number>),
     clubPlayerCounts(club.id),
     prisma.outflow.findMany({ where: { holder: { clubId: club.id } }, orderBy: { at: 'desc' }, take: 5 }),
     prisma.clubOrganizer.findMany({
@@ -42,12 +41,12 @@ async function loadHome(userId: string) {
         status: true,
         attendance: { select: { playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true } },
         expenses: { select: { category: true, amount: true, holderId: true } },
-        adjustments: { select: { amount: true, note: true, holderId: true } },
+        adjustments: { select: { amount: true, note: true, holderId: true, kind: true } },
       },
     }),
     recentlyDeleted(prisma, club.id),
   ]);
-  return { club, balance, deposits, players, outflows, organizers, sessions, deleted };
+  return { club, balance, players, outflows, organizers, sessions, deleted };
 }
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ undo?: string; msg?: string; t?: string }> }) {
@@ -55,7 +54,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
   if (!session) return <SignIn />;
   const { undo, msg, t } = await searchParams;
 
-  const { club, balance, deposits, players, outflows, organizers, sessions, deleted } = await timed('Home', () => loadHome(session.user.id));
+  const { club, balance, players, outflows, organizers, sessions, deleted } = await timed('Home', () => loadHome(session.user.id));
 
   // Owner first, then by name.
   organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
@@ -69,10 +68,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
   const top = players.slice(0, 6); // already most sessions first
   const today = new Date().toISOString().slice(0, 10);
   const quiet = quietRegulars(players, today).slice(0, 5);
-  const depositPlayers = Object.keys(deposits)
-    .filter((id) => deposits[id] !== 0 && byId.has(id))
-    .map((id) => byId.get(id)!)
-    .sort((a, b) => (deposits[b.id] ?? 0) - (deposits[a.id] ?? 0));
 
   return (
     <main className="screen">
@@ -184,26 +179,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
                   <div className="small">{formatDay(o.at.toISOString())}</div>
                 </div>
                 <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--bad)' }}>−{formatRupiah(o.amount)}</div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {depositPlayers.length > 0 && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div>
-            <h2 className="display h-section">Deposits</h2>
-            <div className="small">Paid in advance, used one session at a time</div>
-          </div>
-          <ul className="list card">
-            {depositPlayers.map((p) => (
-              <li key={p.id} className="list-row">
-                <div style={{ fontSize: 14, fontWeight: 600 }}>{p.name}</div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: (deposits[p.id] ?? 0) < 0 ? 'var(--bad)' : 'var(--ink)' }}>
-                  {formatRupiah(deposits[p.id] ?? 0)}
-                  {(deposits[p.id] ?? 0) < 0 && <span className="small" style={{ color: 'var(--bad)' }}> owes</span>}
-                </div>
               </li>
             ))}
           </ul>

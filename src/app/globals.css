@@ -185,8 +185,6 @@ button.group-row:hover { background: #f8f6f1; }
 .expense-form { display: flex; flex-direction: column; gap: 12px; padding: 12px 10px 4px; }
 .input-wrap select { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font-size: 15px; color: var(--ink); height: 100%; }
 
-.dep-badge { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 99px; background: #e8f0fb; color: #1e3a8a; white-space: nowrap; }
-.dep-badge[data-negative='true'] { background: #fef2f2; color: var(--bad); }
 .move-deposit { border: 0; background: #1e3a8a; color: #fff; }
 
 .btn-outline { background: transparent; color: var(--ink); border: 1px solid var(--ink); height: 44px; font-size: 14px; border-radius: 12px; }
@@ -238,3 +236,5 @@ button.group-row:hover { background: #f8f6f1; }
 .btn-head:hover { background: var(--ink); color: #fff; }
 .btn-head[data-primary='true'] { background: var(--ink); color: #fff; }
 .footer-bar .move-danger { color: var(--bad); border-color: #f3c4c4; }
+.meter { height: 8px; border-radius: 99px; background: #e8f0fb; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: #1e3a8a; border-radius: 99px; }

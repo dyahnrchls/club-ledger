@@ -2,17 +2,20 @@
  * Sorting who paid: moving players between "not sorted", an account, and "didn't come".
  * Pure functions shared by the screen (instant feedback) and the server (saving).
  */
-import { CLUB, DEPOSIT, type PlayerType, type Session } from '../money.ts';
+import { CLUB, DEPOSIT, type OtherMoneyKind, type PlayerType, type Session } from '../money.ts';
 
 export interface SortEntry {
   id: string;
   playerId: string;
   name: string;
   type: PlayerType;
+  /** What this session charges them. 0 when paid by deposit (counted when the deposit was paid). */
   amount: number;
   holderId: string | null;
   paidByDeposit: boolean;
   noShow: boolean;
+  /** Their price today: what they're charged again when moved out of "Paid by deposit". */
+  price?: number;
 }
 
 export interface HolderRef {
@@ -23,6 +26,7 @@ export interface HolderRef {
 export type MoveTarget =
   | { kind: 'holder'; holderId: string }
   /** Paid from money the player topped up earlier. */
+  /** Paid by a deposit counted in an earlier session: no amount today. */
   | { kind: 'deposit' }
   /** Back to "not sorted": came, hasn't paid. */
   | { kind: 'unsorted' }
@@ -48,12 +52,22 @@ export function movePatch(target: Exclude<MoveTarget, { kind: 'paidNoShow' }>): 
 
 export const isPaid = (e: Pick<SortEntry, 'holderId' | 'paidByDeposit'>) => e.holderId !== null || e.paidByDeposit;
 
+/**
+ * The amount after a move: 0 into "Paid by deposit"; out of it, their price again
+ * (the price today, since the session's own price was never charged). Otherwise unchanged.
+ */
+export function amountAfterMove(e: Pick<SortEntry, 'amount' | 'paidByDeposit' | 'price'>, target: MoveTarget): number {
+  if (target.kind === 'deposit') return 0;
+  if (e.paidByDeposit && target.kind !== 'paidNoShow') return e.price ?? e.amount;
+  return e.amount;
+}
+
 export function applyMove(entries: SortEntry[], ids: string[], target: MoveTarget): SortEntry[] {
   const selected = new Set(ids);
   return entries.map((e) => {
     if (!selected.has(e.id)) return e;
     if (target.kind === 'paidNoShow') return isPaid(e) ? { ...e, noShow: true } : e;
-    return { ...e, ...movePatch(target) };
+    return { ...e, ...movePatch(target), amount: amountAfterMove(e, target) };
   });
 }
 
@@ -105,7 +119,7 @@ export function toMoneySession(
   entries: Pick<SortEntry, 'playerId' | 'amount' | 'holderId' | 'paidByDeposit' | 'noShow'>[],
   expenses: { category: string; amount: number; holderId: string | null }[],
   deletedAt: string | null = null,
-  adjustments: { amount: number; note: string; holderId: string }[] = [],
+  adjustments: { amount: number; note: string; holderId: string; kind?: OtherMoneyKind }[] = [],
 ): Session {
   return {
     id,
@@ -118,27 +132,6 @@ export function toMoneySession(
       paidTo: e.paidByDeposit ? DEPOSIT : e.holderId,
     })),
     expenses: expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holderId ?? CLUB })),
-    adjustments: adjustments.map((a) => ({ amount: a.amount, note: a.note, paidTo: a.holderId })),
+    adjustments: adjustments.map((a) => ({ amount: a.amount, note: a.note, paidTo: a.holderId, kind: a.kind })),
   };
-}
-
-/**
- * Entries to move to "Paid by deposit" by themselves: not sorted yet, and the player's deposit
- * covers today's fee. Anyone without enough stays unsorted, to be sorted by hand.
- */
-export function autoDepositIds(
-  entries: Pick<SortEntry, 'id' | 'playerId' | 'amount' | 'holderId' | 'paidByDeposit' | 'noShow'>[],
-  deposits: Record<string, number>,
-): string[] {
-  const left = { ...deposits };
-  const ids: string[] = [];
-  for (const e of entries) {
-    if (isPaid(e) || e.noShow) continue;
-    const balance = left[e.playerId] ?? 0;
-    if (e.amount > 0 && balance >= e.amount) {
-      ids.push(e.id);
-      left[e.playerId] = balance - e.amount;
-    }
-  }
-  return ids;
 }

@@ -3,9 +3,9 @@
 import { revalidatePath } from 'next/cache';
 import { prisma } from '../../../lib/db.ts';
 import { attempt, currentActor, type ActionResult } from '../../../lib/actor.ts';
-import { MAX_AMOUNT, parseRupiah } from '../../../lib/clubForm.ts';
 import { parseExpenseForm } from '../../../lib/expenseForm.ts';
 import * as ops from '../../../lib/sessionOps.ts';
+import { addOther, deleteOther, parseOtherForm, type OtherInput } from '../../../lib/otherOps.ts';
 import { isMoveTarget } from '../../../lib/sort.ts';
 
 export type { ActionResult };
@@ -65,35 +65,13 @@ export async function deleteExpense(sessionId: string, expenseId: string): Promi
   return run(sessionId, (actor) => ops.deleteExpense(prisma, actor, sessionId, String(expenseId)));
 }
 
-/** Old-style deposit top-up; replaced by Other money in the next step. */
-export async function addTopup(sessionId: string, input: { playerId?: string; amount?: string; holderId?: string }): Promise<ActionResult> {
-  const amount = parseRupiah(input.amount ?? '');
-  if (amount === null || amount === 0) return { error: 'Enter the top-up amount, like 90000.' };
-  if (amount > MAX_AMOUNT) return { error: 'That amount looks too large.' };
-  return run(sessionId, async (actor) => {
-    const holder = await prisma.holder.findFirst({ where: { id: input.holderId ?? '', clubId: actor.clubId } });
-    if (!holder) throw new ops.OpError('Pick who received the money.');
-    const player = await prisma.player.findFirst({ where: { id: input.playerId ?? '', clubId: actor.clubId }, select: { id: true } });
-    if (!player) throw new ops.OpError('That player isn’t part of this club.');
-    const data = { playerId: player.id, holderId: holder.id, amount, sessionId };
-    await prisma.$transaction([
-      prisma.depositTopup.create({ data }),
-      prisma.auditLog.create({ data: { clubId: actor.clubId, sessionId, actorId: actor.userId, action: 'deposit.topup', after: data } }),
-    ]);
-    return {};
-  });
+/** "+ Deposit", "+ Chip in", "+ Other": counted once, as income of this session. */
+export async function addOtherMoney(sessionId: string, input: OtherInput): Promise<ActionResult> {
+  const parsed = parseOtherForm(input);
+  if (!parsed.ok) return { error: parsed.error };
+  return run(sessionId, (actor) => addOther(prisma, actor, sessionId, parsed.data));
 }
 
-export async function deleteTopup(sessionId: string, topupId: string): Promise<ActionResult> {
-  return run(sessionId, async (actor) => {
-    const topup = await prisma.depositTopup.findFirst({ where: { id: topupId, sessionId, player: { clubId: actor.clubId } } });
-    if (!topup) throw new ops.OpError('That top-up was already removed.');
-    await prisma.$transaction([
-      prisma.depositTopup.delete({ where: { id: topup.id } }),
-      prisma.auditLog.create({
-        data: { clubId: actor.clubId, sessionId, actorId: actor.userId, action: 'deposit.topup.delete', before: { playerId: topup.playerId, amount: topup.amount } },
-      }),
-    ]);
-    return {};
-  });
+export async function deleteOtherMoney(sessionId: string, id: string): Promise<ActionResult> {
+  return run(sessionId, (actor) => deleteOther(prisma, actor, sessionId, String(id)));
 }

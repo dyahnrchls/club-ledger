@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyMove,
-  autoDepositIds,
+  amountAfterMove,
   canMarkPaidNoShow,
   groupEntries,
   isMoveTarget,
@@ -102,7 +102,7 @@ describe('toMoneySession', () => {
     const s = toMoneySession('s1', '2026-12-12', entries, [{ category: 'GOR', amount: 110_000, holderId: 'h-andi' }]);
     expect(s.deletedAt).toBeNull();
     const summary = summarizeSession(s);
-    expect(summary).toMatchObject({ collected: 30_000, depositUsed: 30_000, expenses: 110_000, net: -80_000 });
+    expect(summary).toMatchObject({ collected: 30_000, paidByDeposit: 1, expenses: 110_000, net: -80_000 });
     expect(summary.unpaid).toEqual(['p-1', 'p-2']);
   });
 });
@@ -140,21 +140,17 @@ describe('deposits', () => {
   });
 });
 
-describe('autoDepositIds', () => {
-  it('moves only unsorted players whose deposit covers today', () => {
-    const entries = [
-      entry('1', 'Rio'), // 90k: enough
-      entry('2', 'Sari'), // 20k: not enough for 30k, stays unsorted
-      entry('3', 'Tia', { holderId: 'h-andi' }), // already paid someone
-      entry('4', 'Budi', { noShow: true }), // didn't come
-      entry('5', 'Nabila'), // no deposit
-    ];
-    const deposits = { 'p-1': 90_000, 'p-2': 20_000, 'p-3': 90_000, 'p-4': 90_000 };
-    expect(autoDepositIds(entries, deposits)).toEqual(['1']);
+describe('amounts when moving in and out of "Paid by deposit"', () => {
+  it('a deposit row has no amount; moving out charges their price today', () => {
+    const [rio] = applyMove([entry('1', 'rio', { price: 30_000 })], ['1'], { kind: 'deposit' });
+    expect(rio).toMatchObject({ paidByDeposit: true, amount: 0 });
+    const [back] = applyMove([rio!], ['1'], { kind: 'holder', holderId: 'h-andi' });
+    expect(back).toMatchObject({ paidByDeposit: false, holderId: 'h-andi', amount: 30_000 });
   });
 
-  it('an exact balance is enough', () => {
-    expect(autoDepositIds([entry('1', 'Rio')], { 'p-1': 30_000 })).toEqual(['1']);
-    expect(autoDepositIds([entry('1', 'Rio')], { 'p-1': 29_999 })).toEqual([]);
+  it('other moves keep the amount; paid no-show stays a deposit row', () => {
+    expect(amountAfterMove({ amount: 20_000, paidByDeposit: false }, { kind: 'absent' })).toBe(20_000);
+    expect(amountAfterMove({ amount: 0, paidByDeposit: true, price: 30_000 }, { kind: 'paidNoShow' })).toBe(0);
+    expect(amountAfterMove({ amount: 0, paidByDeposit: true }, { kind: 'unsorted' })).toBe(0); // no price known: unchanged
   });
 });

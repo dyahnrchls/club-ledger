@@ -19,7 +19,6 @@ export async function purgeDeleted(db: Db, now = new Date()): Promise<number> {
     db.attendance.deleteMany({ where: { sessionId } }),
     db.expense.deleteMany({ where: { sessionId } }),
     db.adjustment.deleteMany({ where: { sessionId } }),
-    db.depositTopup.deleteMany({ where: { sessionId } }),
     db.session.deleteMany({ where: { id: sessionId } }),
   ]);
   return ids.length;

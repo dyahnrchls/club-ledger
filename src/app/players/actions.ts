@@ -6,9 +6,7 @@ import { auth } from '../../auth.ts';
 import { prisma } from '../../lib/db.ts';
 import { currentClub } from '../../lib/club.ts';
 import { MAX_AMOUNT, parseRupiah } from '../../lib/clubForm.ts';
-import { formatDay, formatRupiah } from '../../lib/format.ts';
-import { depositBalancesSql } from '../../lib/ledger.ts';
-import { correctionAmount } from '../../lib/deposit.ts';
+import { formatDay } from '../../lib/format.ts';
 
 export interface PlayerActionResult {
   error?: string;
@@ -86,8 +84,7 @@ export async function mergePlayers(keepId: string, otherId: string): Promise<Pla
   await prisma.$transaction([
     prisma.attendance.updateMany({ where: { playerId: other.id }, data: { playerId: keep.id } }),
     prisma.attendance.updateMany({ where: { broughtById: other.id }, data: { broughtById: keep.id } }),
-    prisma.depositTopup.updateMany({ where: { playerId: other.id }, data: { playerId: keep.id } }),
-    prisma.depositCorrection.updateMany({ where: { playerId: other.id }, data: { playerId: keep.id } }),
+    prisma.adjustment.updateMany({ where: { playerId: other.id }, data: { playerId: keep.id } }),
     prisma.playerAlias.deleteMany({ where: { playerId: other.id } }),
     prisma.playerAlias.createMany({ data: aliases, skipDuplicates: true }),
     prisma.player.delete({ where: { id: other.id } }),
@@ -98,69 +95,4 @@ export async function mergePlayers(keepId: string, otherId: string): Promise<Pla
   revalidatePath('/players');
   revalidatePath('/');
   redirect(`/players/${keep.id}`);
-}
-
-function depositDone(playerId: string): PlayerActionResult {
-  revalidatePath(`/players/${playerId}`);
-  revalidatePath('/');
-  return {};
-}
-
-/** Money paid in advance, not at a session. Counted in the club's balance once, now. */
-export async function topUpDeposit(playerId: string, input: { amount?: string; holderId?: string }): Promise<PlayerActionResult> {
-  const { userId, clubId } = await own();
-  const player = await prisma.player.findFirst({ where: { id: playerId, clubId }, select: { id: true } });
-  if (!player) return { error: 'Player not found.' };
-  const amount = parseRupiah(input.amount ?? '');
-  if (amount === null || amount === 0) return { error: 'Enter the top-up amount, like 120000.' };
-  if (amount > MAX_AMOUNT) return { error: 'That amount looks too large.' };
-  const holder = await prisma.holder.findFirst({ where: { id: input.holderId ?? '', clubId }, select: { id: true } });
-  if (!holder) return { error: 'Pick who received the money.' };
-
-  const data = { playerId: player.id, holderId: holder.id, amount };
-  await prisma.$transaction([
-    prisma.depositTopup.create({ data }),
-    prisma.auditLog.create({ data: { actorId: userId, action: 'deposit.topup', after: data } }),
-  ]);
-  return depositDone(player.id);
-}
-
-/** "-30000" → −30000. A deposit can be corrected below zero (they owe the club). */
-function parseSigned(raw: string): number | null {
-  const text = raw.trim().replace(/^[−–]/, '-');
-  const negative = text.startsWith('-');
-  const value = parseRupiah(negative ? text.slice(1) : text);
-  return value === null ? null : negative ? -value : value;
-}
-
-/**
- * "Correct balance": adds one logged line so the deposit becomes `balance`. Old sessions and the
- * club's money are left as they are. `expected` is the balance the organizer was looking at.
- */
-export async function correctDeposit(
-  playerId: string,
-  input: { balance?: string; note?: string; expected?: number },
-): Promise<PlayerActionResult> {
-  const { userId, clubId } = await own();
-  const player = await prisma.player.findFirst({ where: { id: playerId, clubId }, select: { id: true } });
-  if (!player) return { error: 'Player not found.' };
-  const target = parseSigned(input.balance ?? '');
-  if (target === null) return { error: 'Enter the right balance in rupiah, like 60000.' };
-  if (Math.abs(target) > MAX_AMOUNT) return { error: 'That amount looks too large.' };
-
-  const current = (await depositBalancesSql(clubId))[player.id] ?? 0;
-  if (input.expected !== undefined && input.expected !== current) {
-    return { error: `The balance just changed to ${formatRupiah(current)}. Check it and try again.` };
-  }
-  const amount = correctionAmount(current, target);
-  if (amount === null) return { error: `The balance is already ${formatRupiah(current)}.` };
-
-  const note = (input.note ?? '').trim().slice(0, 200) || 'Balance corrected';
-  await prisma.$transaction([
-    prisma.depositCorrection.create({ data: { playerId: player.id, amount, note, actorId: userId } }),
-    prisma.auditLog.create({
-      data: { actorId: userId, action: 'deposit.correct', before: { playerId: player.id, balance: current }, after: { playerId: player.id, balance: target, amount, note } },
-    }),
-  ]);
-  return depositDone(player.id);
 }

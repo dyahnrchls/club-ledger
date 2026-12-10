@@ -1,45 +1,64 @@
 /**
- * A player's deposit, as the player page shows it: every top-up, use and correction with the
- * balance after it. Pure, so it is tested against depositBalance() in src/money.ts.
+ * Simple deposits: no balance to keep up to date.
+ *
+ * A deposit is other money, counted once in the session where it's paid (who, amount, who
+ * received it, optionally for how many weeks). Sessions it pays for list the player under
+ * "Paid by deposit" with no amount. "2 of 4 weeks used" is counted from those sessions.
+ * When the weeks run out, the organizers just add a new deposit.
  */
 
-export interface DepositInput {
-  topups: { id: string; date: string; amount: number; holderId: string; imported: boolean }[];
-  /** Sessions (not deleted) where this player's fee was paid from the deposit. */
-  uses: { sessionId: string; date: string; amount: number; noShow: boolean; imported: boolean }[];
-  corrections: { id: string; date: string; amount: number; note: string; by: string }[];
+export interface DepositPaid {
+  amount: number;
+  /** As said when it was paid; null: worked out from the price. */
+  weeks: number | null;
+  /** ISO date of the session it was paid at. */
+  date: string;
 }
 
-export type DepositLine =
-  | { kind: 'topup'; id: string; date: string; amount: number; holderId: string; imported: boolean; balance: number }
-  | { kind: 'use'; id: string; sessionId: string; date: string; amount: number; noShow: boolean; imported: boolean; balance: number }
-  | { kind: 'correction'; id: string; date: string; amount: number; note: string; by: string; balance: number };
-
-type WithoutBalance<T> = T extends unknown ? Omit<T, 'balance'> : never;
-type Draft = WithoutBalance<DepositLine>;
-
-/** Oldest first so the running balance adds up, returned newest first. On the same day, money comes in before it is used. */
-export function depositHistory(input: DepositInput): { balance: number; lines: DepositLine[] } {
-  const order = { topup: 0, correction: 1, use: 2 } as const;
-  const drafts: Draft[] = [
-    ...input.topups.map((t): Draft => ({ kind: 'topup', ...t })),
-    ...input.uses.map((u): Draft => ({ kind: 'use', id: `use-${u.sessionId}`, ...u, amount: -u.amount })),
-    ...input.corrections.map((c): Draft => ({ kind: 'correction', ...c })),
-  ].sort((a, b) => a.date.slice(0, 10).localeCompare(b.date.slice(0, 10)) || order[a.kind] - order[b.kind] || a.date.localeCompare(b.date));
-
-  let balance = 0;
-  const lines = drafts.map((d) => {
-    balance += d.amount;
-    return { ...d, balance } as DepositLine;
-  });
-  return { balance, lines: lines.reverse() };
+/** Weeks a deposit is for: as said, else how many of today's price it covers (at least 1). */
+export function weeksFor(deposit: Pick<DepositPaid, 'amount' | 'weeks'>, price: number): number {
+  if (deposit.weeks && deposit.weeks > 0) return deposit.weeks;
+  return price > 0 ? Math.max(1, Math.floor(deposit.amount / price)) : 1;
 }
 
-/** "Correct balance" to `target`: the one signed line to add, or null when it's already right. */
-export function correctionAmount(current: number, target: number): number | null {
-  const diff = target - current;
-  return diff === 0 ? null : diff;
+export interface DepositStatus {
+  last: DepositPaid;
+  weeks: number;
+  /** True when the weeks weren't said and were worked out from the price. */
+  guessed: boolean;
+  /** Sessions paid by deposit on or after the day it was paid. */
+  used: number;
+  left: number;
 }
 
-/** The top-up shortcuts: that many weeks at the player's price. */
-export const WEEK_SHORTCUTS = [2, 4, 8] as const;
+/** The player's latest deposit and how much of it is used, from the sessions marked "Paid by deposit". */
+export function depositStatus(deposits: DepositPaid[], paidByDepositDates: string[], price: number): DepositStatus | null {
+  if (deposits.length === 0) return null;
+  const last = [...deposits].sort((a, b) => b.date.localeCompare(a.date))[0]!;
+  const day = last.date.slice(0, 10);
+  const used = paidByDepositDates.filter((d) => d.slice(0, 10) >= day).length;
+  const weeks = weeksFor(last, price);
+  return { last, weeks, guessed: !(last.weeks && last.weeks > 0), used, left: Math.max(0, weeks - used) };
+}
+
+/**
+ * Players whose deposit still has weeks left: on import they go straight to "Paid by deposit".
+ * `deposits` and `used` are per player id; `price` gives each player's price today.
+ */
+export function playersWithDeposit(
+  deposits: Map<string, DepositPaid[]>,
+  used: Map<string, string[]>,
+  price: (playerId: string) => number,
+): Set<string> {
+  const out = new Set<string>();
+  for (const [playerId, list] of deposits) {
+    const status = depositStatus(list, used.get(playerId) ?? [], price(playerId));
+    if (status && status.left > 0) out.add(playerId);
+  }
+  return out;
+}
+
+/** "2 of 4 weeks used". */
+export function weeksText(status: Pick<DepositStatus, 'used' | 'weeks'>): string {
+  return `${status.used} of ${status.weeks} week${status.weeks === 1 ? '' : 's'} used`;
+}

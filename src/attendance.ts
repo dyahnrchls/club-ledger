@@ -40,15 +40,25 @@ export function goneQuiet(
   playerIds: string[],
   sessions: Session[],
   today: string,
+  options: { minSessions?: number; days?: number } = {},
+): string[] {
+  return quietRegulars(
+    playerIds.map((id) => ({ id, ...playerStats(id, sessions) })),
+    today,
+    options,
+  );
+}
+
+/** goneQuiet() from counts the database already added up (see clubPlayerCounts). */
+export function quietRegulars(
+  players: { id: string; sessions: number; lastSeen: string | null }[],
+  today: string,
   { minSessions = 5, days = 60 } = {},
 ): string[] {
   const cutoff = new Date(today);
   cutoff.setUTCDate(cutoff.getUTCDate() - days);
   const cutoffIso = cutoff.toISOString().slice(0, 10);
-  return playerIds.filter((id) => {
-    const s = playerStats(id, sessions);
-    return s.sessions >= minSessions && s.lastSeen !== null && s.lastSeen < cutoffIso;
-  });
+  return players.filter((p) => p.sessions >= minSessions && p.lastSeen !== null && p.lastSeen < cutoffIso).map((p) => p.id);
 }
 
 export interface MonthAttendance {

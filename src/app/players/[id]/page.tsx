@@ -3,9 +3,11 @@ import { notFound, redirect } from 'next/navigation';
 import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
-import { clubPlayerSummaries } from '../../../lib/players.ts';
+import { clubPlayerCounts } from '../../../lib/players.ts';
+import { toMoneySession } from '../../../lib/sort.ts';
+import { timed } from '../../../lib/perf.ts';
 import { formatDay, formatK } from '../../../lib/format.ts';
-import { monthlyAttendance, usualHolder } from '../../../attendance.ts';
+import { monthlyAttendance, playerStats, usualHolder } from '../../../attendance.ts';
 import { DEPOSIT } from '../../../money.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { PlayerActions } from './PlayerActions.tsx';
@@ -22,19 +24,31 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const session = await auth();
   if (!session) redirect('/');
-  const club = await currentClub(session.user.id);
-  if (!club) redirect('/setup');
-
-  const [{ players, sessions }, holders, aliases] = await Promise.all([
-    clubPlayerSummaries(club.id),
-    prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
-    prisma.playerAlias.findMany({ where: { playerId: id }, select: { alias: true } }),
-  ]);
-  const player = players.find((p) => p.id === id);
+  const { club, player, rows, players, holders } = await timed('Player', async () => {
+    const club = await currentClub(session.user.id);
+    if (!club) redirect('/setup');
+    const [player, rows, players, holders] = await Promise.all([
+      prisma.player.findFirst({ where: { id, clubId: club.id }, include: { aliases: { select: { alias: true } } } }),
+      // Every session held (for streaks and months), with only this player's entry.
+      prisma.session.findMany({
+        where: { clubId: club.id, deletedAt: null },
+        select: {
+          id: true,
+          date: true,
+          attendance: { where: { playerId: id }, select: { playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true } },
+        },
+      }),
+      clubPlayerCounts(club.id),
+      prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+    ]);
+    return { club, player, rows, players, holders };
+  });
   if (!player) notFound();
+  const aliases = player.aliases;
+  const sessions = rows.map((r) => toMoneySession(r.id, r.date.toISOString().slice(0, 10), r.attendance, []));
 
   const holderName = (h: string) => (holders.find((x) => x.id === h)?.name ?? h).replace(/\s*·\s*transfer$/i, '');
-  const s = player.stats;
+  const s = playerStats(id, sessions);
   const usual = usualHolder(id, sessions);
   const price = player.priceOverride ?? (player.type === 'MEMBER' ? club.memberPrice : club.reclubPrice);
   const months = monthlyAttendance(id, sessions).filter((m) => !s.firstSeen || m.month >= s.firstSeen.slice(0, 7));
@@ -163,7 +177,7 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
 
       <PlayerActions
         player={{ id: player.id, name: player.name, type: player.type, priceOverride: player.priceOverride }}
-        others={players.filter((p) => p.id !== id).map((p) => ({ id: p.id, name: p.name, sessions: p.stats.sessions }))}
+        others={players.filter((p) => p.id !== id).map((p) => ({ id: p.id, name: p.name, sessions: p.sessions }))}
       />
     </main>
   );

@@ -1,57 +1,73 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { auth, signOut } from '../auth.ts';
-import { currentClub } from '../lib/club.ts';
-import { prisma } from '../lib/db.ts';
-import { clubLedger, clubSummary } from '../lib/ledger.ts';
-import { DEPOSITS_ENABLED, HISTORY_MONEY_COMPLETE } from '../lib/features.ts';
-import { goneQuiet, playerStats } from '../attendance.ts';
-import { formatDay, formatRupiah } from '../lib/format.ts';
-import { SignIn } from './SignIn.tsx';
-import { InviteOrganizer } from './InviteOrganizer.tsx';
+import { auth, signOut } from '../../auth.ts';
+import { currentClub } from '../../lib/club.ts';
+import { prisma } from '../../lib/db.ts';
+import { clubBalanceSql, depositBalancesSql } from '../../lib/ledger.ts';
+import { clubPlayerCounts } from '../../lib/players.ts';
+import { toMoneySession } from '../../lib/sort.ts';
+import { timed } from '../../lib/perf.ts';
+import { DEPOSITS_ENABLED, HISTORY_MONEY_COMPLETE } from '../../lib/features.ts';
+import { quietRegulars } from '../../attendance.ts';
+import { summarizeSession } from '../../money.ts';
+import { formatDay, formatRupiah } from '../../lib/format.ts';
+import { SignIn } from '../SignIn.tsx';
+import { InviteOrganizer } from '../InviteOrganizer.tsx';
 
-export default async function Home() {
-  const session = await auth();
-  if (!session) return <SignIn />;
-
-  const club = await currentClub(session.user.id);
+async function loadHome(userId: string) {
+  const club = await currentClub(userId);
   if (!club) redirect('/setup');
 
-  const [{ balance, netBySession, deposits }, events, players, outflows, organizers] = await Promise.all([
-    clubSummary(club.id),
-    clubLedger(club.id),
-    prisma.player.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+  const [balance, deposits, players, outflows, organizers, sessions] = await Promise.all([
+    clubBalanceSql(club.id),
+    DEPOSITS_ENABLED ? depositBalancesSql(club.id) : ({} as Record<string, number>),
+    clubPlayerCounts(club.id),
     prisma.outflow.findMany({ where: { holder: { clubId: club.id } }, orderBy: { at: 'desc' }, take: 5 }),
     prisma.clubOrganizer.findMany({
       where: { clubId: club.id },
       select: { role: true, user: { select: { id: true, name: true, email: true } } },
     }),
+    // Only the sessions shown, each with what its net needs, in one query.
+    prisma.session.findMany({
+      where: { clubId: club.id, deletedAt: null },
+      orderBy: { date: 'desc' },
+      take: 10,
+      select: {
+        id: true,
+        date: true,
+        time: true,
+        status: true,
+        attendance: { select: { playerId: true, amount: true, holderId: true, paidByDeposit: true, noShow: true } },
+        expenses: { select: { category: true, amount: true, holderId: true } },
+        adjustments: { select: { amount: true, note: true, holderId: true } },
+      },
+    }),
   ]);
+  return { club, balance, deposits, players, outflows, organizers, sessions };
+}
+
+export default async function Home() {
+  const session = await auth();
+  if (!session) return <SignIn />;
+
+  const { club, balance, deposits, players, outflows, organizers, sessions } = await timed('Home', () => loadHome(session.user.id));
+
   // Owner first, then by name.
   organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
-  const ledgerSessions = events.flatMap((e) => (e.kind === 'SESSION' ? [e.session] : []));
-  const stats = new Map(players.map((p) => [p.id, playerStats(p.id, ledgerSessions)]));
-  const nameOf = new Map(players.map((p) => [p.id, p.name]));
-  const top = [...stats].sort((a, b) => b[1].sessions - a[1].sessions).slice(0, 6);
+  const netBySession = new Map(
+    sessions.map((s) => [
+      s.id,
+      summarizeSession(toMoneySession(s.id, s.date.toISOString().slice(0, 10), s.attendance, s.expenses, null, s.adjustments)).net,
+    ]),
+  );
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const top = players.slice(0, 6); // already most sessions first
   const today = new Date().toISOString().slice(0, 10);
-  const quiet = goneQuiet(
-    players.map((p) => p.id),
-    ledgerSessions,
-    today,
-  )
-    .sort((a, b) => (stats.get(b)?.sessions ?? 0) - (stats.get(a)?.sessions ?? 0))
-    .slice(0, 5);
-  const depositIds = DEPOSITS_ENABLED ? Object.keys(deposits).filter((id) => deposits[id] !== 0) : [];
-  const depositPlayers = depositIds.length
-    ? await prisma.player.findMany({ where: { id: { in: depositIds } }, select: { id: true, name: true } })
-    : [];
-  depositPlayers.sort((a, b) => (deposits[b.id] ?? 0) - (deposits[a.id] ?? 0));
-  const sessions = await prisma.session.findMany({
-    where: { clubId: club.id, deletedAt: null },
-    orderBy: { date: 'desc' },
-    take: 10,
-    select: { id: true, date: true, time: true, status: true, _count: { select: { attendance: true } } },
-  });
+  const quiet = quietRegulars(players, today).slice(0, 5);
+  const depositPlayers = Object.keys(deposits)
+    .filter((id) => deposits[id] !== 0 && byId.has(id))
+    .map((id) => byId.get(id)!)
+    .sort((a, b) => (deposits[b.id] ?? 0) - (deposits[a.id] ?? 0));
 
   return (
     <main className="screen">
@@ -86,7 +102,7 @@ export default async function Home() {
                 <Link href={`/sessions/${s.id}`} className="list-row list-link">
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{formatDay(s.date.toISOString())}</div>
-                    <div className="small">{s._count.attendance} players</div>
+                    <div className="small">{s.attendance.length} players</div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: 14, fontWeight: 700, color: (netBySession.get(s.id) ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)' }}>
@@ -115,11 +131,11 @@ export default async function Home() {
               <li key={id}>
                 <Link href={`/players/${id}`} className="list-row list-link">
                   <div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>{nameOf.get(id)}</div>
-                    <div className="small">{stats.get(id)?.sessions} sessions</div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{byId.get(id)?.name}</div>
+                    <div className="small">{byId.get(id)?.sessions} sessions</div>
                   </div>
                   <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-hover)' }}>
-                    Last: {formatDay(stats.get(id)?.lastSeen ?? today).split(', ')[1]}
+                    Last: {formatDay(byId.get(id)?.lastSeen ?? today).split(', ')[1]}
                   </div>
                 </Link>
               </li>
@@ -128,7 +144,7 @@ export default async function Home() {
         </section>
       )}
 
-      {top.length > 0 && top[0]![1].sessions > 0 && (
+      {top.length > 0 && top[0]!.sessions > 0 && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <h2 className="display h-section">Most sessions</h2>
@@ -137,12 +153,12 @@ export default async function Home() {
             </Link>
           </div>
           <div className="stats-3">
-            {top.map(([id, s]) => (
-              <Link key={id} href={`/players/${id}`} className="stat list-link">
+            {top.map((p) => (
+              <Link key={p.id} href={`/players/${p.id}`} className="stat list-link">
                 <div className="display" style={{ fontSize: 20 }}>
-                  {s.sessions}
+                  {p.sessions}
                 </div>
-                <div className="small">{nameOf.get(id)}</div>
+                <div className="small">{p.name}</div>
               </Link>
             ))}
           </div>

@@ -217,3 +217,42 @@ export function depositBalance(playerId: string, events: LedgerEvent[]): number 
   }
   return balance;
 }
+
+/**
+ * Per-holder sums, as the database adds them up (see src/lib/ledger.ts), for live sessions only.
+ * Each is 0 or more except adjustments, which are signed.
+ */
+export interface HolderTotals {
+  /** Session fees paid to a holder (not from a deposit). No-shows who paid count too. */
+  collected: Record<HolderId, number>;
+  expenses: Record<HolderId, number>;
+  adjustments: Record<HolderId, number>;
+  topups: Record<HolderId, number>;
+  transfersOut: Record<HolderId, number>;
+  transfersIn: Record<HolderId, number>;
+  outflows: Record<HolderId, number>;
+}
+
+/** The same balance as clubBalance(), from sums instead of every event (test/ledgerSql.test.ts checks this). */
+export function balanceFromTotals(t: HolderTotals): ClubBalance {
+  const byHolder: Record<HolderId, number> = {};
+  const apply = (sums: Record<HolderId, number>, sign: 1 | -1) => {
+    for (const [h, n] of Object.entries(sums)) byHolder[h] = (byHolder[h] ?? 0) + sign * n;
+  };
+  apply(t.collected, 1);
+  apply(t.expenses, -1);
+  apply(t.adjustments, 1);
+  apply(t.topups, 1);
+  apply(t.transfersOut, -1);
+  apply(t.transfersIn, 1);
+  apply(t.outflows, -1);
+  const total = Object.values(byHolder).reduce((a, b) => a + b, 0);
+  return { total, byHolder };
+}
+
+/** The same as depositBalances(), from per-player sums of top-ups and sessions paid from the deposit. */
+export function depositsFromTotals(topups: Record<string, number>, used: Record<string, number>): Record<string, number> {
+  const balances: Record<string, number> = { ...topups };
+  for (const [p, n] of Object.entries(used)) balances[p] = (balances[p] ?? 0) - n;
+  return balances;
+}

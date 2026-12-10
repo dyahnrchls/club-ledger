@@ -198,3 +198,9 @@ button.group-row:hover { background: #f8f6f1; }
 .bar-col { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .bar-held { width: 100%; background: #e3e0d8; border-radius: 4px; display: flex; align-items: flex-end; min-height: 4px; }
 .bar-came { width: 100%; background: var(--accent); border-radius: 4px; }
+
+/* Loading skeletons (loading.tsx): grey blocks in the shape of the page. */
+.bone { display: block; background: #e6e2d9; border-radius: 8px; animation: bone-pulse 1.4s ease-in-out infinite; }
+.card-dark .bone { background: #2e2f33; }
+@keyframes bone-pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }

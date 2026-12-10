@@ -1,11 +1,14 @@
-import { prisma } from './db.ts';
+import { prisma, type Db } from './db.ts';
 import { toMoneySession } from './sort.ts';
-import { clubBalance, depositBalances, summarizeSession, type LedgerEvent } from '../money.ts';
+import { balanceFromTotals, depositsFromTotals, type ClubBalance, type LedgerEvent } from '../money.ts';
 
-/** Every money event of a club, in the shape src/money.ts calculates from. */
-export async function clubLedger(clubId: string): Promise<LedgerEvent[]> {
+/**
+ * Every money event of a club, in the shape src/money.ts calculates from.
+ * Loads everything: the pages use the sums below instead. Kept as the reference they are tested against.
+ */
+export async function clubLedger(clubId: string, db: Db = prisma): Promise<LedgerEvent[]> {
   const [sessions, topups, transfers, outflows, adjustments] = await Promise.all([
-    prisma.session.findMany({
+    db.session.findMany({
       where: { clubId, deletedAt: null },
       select: {
         id: true,
@@ -15,10 +18,10 @@ export async function clubLedger(clubId: string): Promise<LedgerEvent[]> {
         adjustments: { select: { amount: true, note: true, holderId: true } },
       },
     }),
-    prisma.depositTopup.findMany({ where: { player: { clubId } } }),
-    prisma.transfer.findMany({ where: { from: { clubId } } }),
-    prisma.outflow.findMany({ where: { holder: { clubId } } }),
-    prisma.adjustment.findMany({ where: { holder: { clubId }, sessionId: null } }),
+    db.depositTopup.findMany({ where: { player: { clubId } } }),
+    db.transfer.findMany({ where: { from: { clubId } } }),
+    db.outflow.findMany({ where: { holder: { clubId } } }),
+    db.adjustment.findMany({ where: { holder: { clubId }, sessionId: null } }),
   ]);
 
   return [
@@ -33,9 +36,47 @@ export async function clubLedger(clubId: string): Promise<LedgerEvent[]> {
   ];
 }
 
-export async function clubSummary(clubId: string) {
-  const events = await clubLedger(clubId);
-  const netBySession = new Map<string, number>();
-  for (const ev of events) if (ev.kind === 'SESSION') netBySession.set(ev.session.id, summarizeSession(ev.session).net);
-  return { balance: clubBalance(events), netBySession, deposits: depositBalances(events) };
+/** groupBy rows → { key: sum }. */
+function sums<K extends string>(rows: ({ _sum: { amount: number | null } } & Record<K, string | null>)[], key: K) {
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const k = r[key];
+    if (k !== null) out[k] = r._sum.amount ?? 0;
+  }
+  return out;
+}
+
+const liveSession = (clubId: string) => ({ clubId, deletedAt: null });
+
+/** clubBalance(clubLedger(clubId)), added up by the database. */
+export async function clubBalanceSql(clubId: string, db: Db = prisma): Promise<ClubBalance> {
+  const session = liveSession(clubId);
+  const sum = { amount: true } as const;
+  const [collected, expenses, adjustments, topups, transfersOut, transfersIn, outflows] = await Promise.all([
+    db.attendance.groupBy({ by: ['holderId'], where: { session, holderId: { not: null }, paidByDeposit: false }, _sum: sum }),
+    db.expense.groupBy({ by: ['holderId'], where: { session }, _sum: sum }),
+    db.adjustment.groupBy({ by: ['holderId'], where: { OR: [{ session }, { sessionId: null, holder: { clubId } }] }, _sum: sum }),
+    db.depositTopup.groupBy({ by: ['holderId'], where: { player: { clubId } }, _sum: sum }),
+    db.transfer.groupBy({ by: ['fromId'], where: { from: { clubId } }, _sum: sum }),
+    db.transfer.groupBy({ by: ['toId'], where: { from: { clubId } }, _sum: sum }),
+    db.outflow.groupBy({ by: ['holderId'], where: { holder: { clubId } }, _sum: sum }),
+  ]);
+  return balanceFromTotals({
+    collected: sums(collected, 'holderId'),
+    expenses: sums(expenses, 'holderId'),
+    adjustments: sums(adjustments, 'holderId'),
+    topups: sums(topups, 'holderId'),
+    transfersOut: sums(transfersOut, 'fromId'),
+    transfersIn: sums(transfersIn, 'toId'),
+    outflows: sums(outflows, 'holderId'),
+  });
+}
+
+/** depositBalances(clubLedger(clubId)), added up by the database. */
+export async function depositBalancesSql(clubId: string, db: Db = prisma): Promise<Record<string, number>> {
+  const [topups, used] = await Promise.all([
+    db.depositTopup.groupBy({ by: ['playerId'], where: { player: { clubId } }, _sum: { amount: true } }),
+    db.attendance.groupBy({ by: ['playerId'], where: { session: liveSession(clubId), paidByDeposit: true }, _sum: { amount: true } }),
+  ]);
+  return depositsFromTotals(sums(topups, 'playerId'), sums(used, 'playerId'));
 }

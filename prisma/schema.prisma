@@ -4,11 +4,15 @@
 
 generator client {
   provider = "prisma-client-js"
+  // One SQL query (JOIN) for include/select of relations, instead of one query per relation.
+  previewFeatures = ["relationJoins"]
 }
 
+// DATABASE_URL: the pooled connection the app uses. DIRECT_URL: the direct one, for migrations.
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum PlayerType {

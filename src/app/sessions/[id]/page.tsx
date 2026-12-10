@@ -3,7 +3,8 @@ import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
 import { formatDay } from '../../../lib/format.ts';
-import { clubSummary } from '../../../lib/ledger.ts';
+import { depositBalancesSql } from '../../../lib/ledger.ts';
+import { timed } from '../../../lib/perf.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { SortBoard } from './SortBoard.tsx';
 
@@ -13,25 +14,29 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const session = await auth();
   if (!session) redirect('/');
-  const club = await currentClub(session.user.id);
-  if (!club) redirect('/setup');
-
-  const [s, holders] = await Promise.all([
-    prisma.session.findFirst({
-      where: { id, clubId: club.id, deletedAt: null },
-      include: {
-        attendance: { include: { player: { select: { name: true, type: true } } } },
-        expenses: { orderBy: { id: 'asc' } },
-        topups: { include: { player: { select: { name: true } } }, orderBy: { paidAt: 'asc' } },
-        adjustments: { orderBy: { at: 'asc' } },
-      },
-    }),
-    prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
-  ]);
+  const { club, s, deposits } = await timed('Session', async () => {
+    const club = await currentClub(session.user.id);
+    if (!club) redirect('/setup');
+    const [s, deposits] = await Promise.all([
+      // The session with its attendance, players and the club's holders, in one query.
+      prisma.session.findFirst({
+        where: { id, clubId: club.id, deletedAt: null },
+        include: {
+          attendance: { include: { player: { select: { name: true, type: true } } } },
+          expenses: { orderBy: { id: 'asc' } },
+          topups: { include: { player: { select: { name: true } } }, orderBy: { paidAt: 'asc' } },
+          adjustments: { orderBy: { at: 'asc' } },
+          club: { select: { holders: { select: { id: true, name: true } } } },
+        },
+      }),
+      depositBalancesSql(club.id),
+    ]);
+    return { club, s, deposits };
+  });
   if (!s) notFound();
-  const { deposits } = await clubSummary(club.id);
 
   // Organizers' accounts first, Cash last.
+  const holders = s.club.holders;
   holders.sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
   const day = s.date.toISOString().slice(0, 10);
   const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;

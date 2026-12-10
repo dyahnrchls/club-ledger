@@ -80,6 +80,7 @@ model Holder {
   expenses  Expense[]
   topups    DepositTopup[]
   outflows  Outflow[]
+  adjustments Adjustment[]
   transfersOut Transfer[] @relation("from")
   transfersIn  Transfer[] @relation("to")
 }
@@ -123,6 +124,8 @@ model Session {
   club        Club          @relation(fields: [clubId], references: [id])
   attendance  Attendance[]
   expenses    Expense[]
+  topups      DepositTopup[]
+  adjustments Adjustment[]
   auditLogs   AuditLog[]
   createdAt   DateTime      @default(now())
 
@@ -161,13 +164,18 @@ model Expense {
 }
 
 model DepositTopup {
-  id       String   @id @default(cuid())
-  playerId String
-  holderId String
-  amount   Int
-  paidAt   DateTime @default(now())
-  player   Player   @relation(fields: [playerId], references: [id])
-  holder   Holder   @relation(fields: [holderId], references: [id])
+  id        String   @id @default(cuid())
+  playerId  String
+  holderId  String
+  amount    Int
+  paidAt    DateTime @default(now())
+  /// The session it was paid at, if any (e.g. "ronaldo 120k": 30k for today, 90k into the deposit).
+  sessionId String?
+  player    Player   @relation(fields: [playerId], references: [id])
+  holder    Holder   @relation(fields: [holderId], references: [id])
+  session   Session? @relation(fields: [sessionId], references: [id])
+
+  @@index([playerId])
 }
 
 /// Moving money between holders. The club total doesn't change.
@@ -188,7 +196,26 @@ model Outflow {
   amount   Int
   note     String
   at       DateTime @default(now())
+  /// Set when created by an import (e.g. "legacy"), so the import can be redone.
+  source   String?
   holder   Holder   @relation(fields: [holderId], references: [id])
+}
+
+/// Other money in (+) or out (−) that isn't a player's fee or an expense:
+/// chip-ins, subsidies, an opening balance, or a correction to match old notes.
+model Adjustment {
+  id        String   @id @default(cuid())
+  holderId  String
+  /// Signed: positive adds to the club's money, negative takes from it.
+  amount    Int
+  note      String
+  at        DateTime @default(now())
+  sessionId String?
+  source    String?
+  holder    Holder   @relation(fields: [holderId], references: [id])
+  session   Session? @relation(fields: [sessionId], references: [id])
+
+  @@index([holderId])
 }
 
 /// "Sinta moved Nabila from Andi to Sinta · 22:04"

@@ -76,7 +76,7 @@ describe('isMoveTarget', () => {
     expect(isMoveTarget({ kind: 'paidNoShow' })).toBe(true);
     expect(isMoveTarget({ kind: 'holder', holderId: '' })).toBe(false);
     expect(isMoveTarget({ kind: 'holder' })).toBe(false);
-    expect(isMoveTarget({ kind: 'deposit' })).toBe(false);
+    expect(isMoveTarget({ kind: 'cash' })).toBe(false);
     expect(isMoveTarget(null)).toBe(false);
     expect(isMoveTarget('holder')).toBe(false);
   });
@@ -125,5 +125,17 @@ describe('parseExpenseForm', () => {
     const result = parseExpenseForm(input);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(message);
+  });
+});
+
+describe('deposits', () => {
+  it('moves players to "paid by deposit"', () => {
+    const moved = applyMove(entries, ['1', '5'], { kind: 'deposit' });
+    expect([moved[0], moved[4]].map((e) => [e!.paidByDeposit, e!.holderId, e!.noShow])).toEqual([
+      [true, null, false],
+      [true, null, false],
+    ]);
+    expect(isMoveTarget({ kind: 'deposit' })).toBe(true);
+    expect(groupEntries(moved, holders).deposit.map((e) => e.name)).toEqual(['Dina', 'rio', 'Tono']);
   });
 });

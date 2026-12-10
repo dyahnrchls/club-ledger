@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
+import { MAX_AMOUNT, parseRupiah } from '../../../lib/clubForm.ts';
 import { parseExpenseForm } from '../../../lib/expenseForm.ts';
 import { isMoveTarget, movePatch } from '../../../lib/sort.ts';
 
@@ -104,6 +105,44 @@ export async function setSessionStatus(sessionId: string, status: 'OPEN' | 'CLOS
     prisma.session.update({ where: { id: own.sessionId }, data: { status } }),
     prisma.auditLog.create({
       data: { sessionId: own.sessionId, actorId: own.userId, action: status === 'CLOSED' ? 'session.close' : 'session.reopen' },
+    }),
+  ]);
+  return done(own.sessionId);
+}
+
+export async function addTopup(
+  sessionId: string,
+  input: { playerId?: string; amount?: string; holderId?: string },
+): Promise<ActionResult> {
+  const own = await ownedSession(sessionId);
+  const amount = parseRupiah(input.amount ?? '');
+  if (amount === null || amount === 0) return { error: 'Enter the top-up amount, like 90000.' };
+  if (amount > MAX_AMOUNT) return { error: 'That amount looks too large.' };
+  if (!(await clubHolder(own.clubId, input.holderId ?? ''))) return { error: 'Pick who received the money.' };
+  const player = await prisma.player.findFirst({ where: { id: input.playerId ?? '', clubId: own.clubId }, select: { id: true } });
+  if (!player) return { error: 'That player isn’t part of this club.' };
+
+  const data = { playerId: player.id, holderId: input.holderId!, amount, sessionId: own.sessionId };
+  await prisma.$transaction([
+    prisma.depositTopup.create({ data }),
+    prisma.auditLog.create({ data: { sessionId: own.sessionId, actorId: own.userId, action: 'deposit.topup', after: data } }),
+  ]);
+  return done(own.sessionId);
+}
+
+export async function deleteTopup(sessionId: string, topupId: string): Promise<ActionResult> {
+  const own = await ownedSession(sessionId);
+  const topup = await prisma.depositTopup.findFirst({ where: { id: topupId, sessionId: own.sessionId } });
+  if (!topup) return { error: 'That top-up was already removed.' };
+  await prisma.$transaction([
+    prisma.depositTopup.delete({ where: { id: topup.id } }),
+    prisma.auditLog.create({
+      data: {
+        sessionId: own.sessionId,
+        actorId: own.userId,
+        action: 'deposit.topup.delete',
+        before: { playerId: topup.playerId, holderId: topup.holderId, amount: topup.amount },
+      },
     }),
   ]);
   return done(own.sessionId);

@@ -22,6 +22,8 @@ export interface HolderRef {
 
 export type MoveTarget =
   | { kind: 'holder'; holderId: string }
+  /** Paid from money the player topped up earlier. */
+  | { kind: 'deposit' }
   /** Back to "not sorted": came, hasn't paid. */
   | { kind: 'unsorted' }
   /** Didn't come and didn't pay: not counted at all. */
@@ -35,6 +37,8 @@ export function movePatch(target: Exclude<MoveTarget, { kind: 'paidNoShow' }>): 
   switch (target.kind) {
     case 'holder':
       return { holderId: target.holderId, paidByDeposit: false, noShow: false };
+    case 'deposit':
+      return { holderId: null, paidByDeposit: true, noShow: false };
     case 'unsorted':
       return { holderId: null, paidByDeposit: false, noShow: false };
     case 'absent':
@@ -64,7 +68,7 @@ export function isMoveTarget(value: unknown): value is MoveTarget {
   if (!value || typeof value !== 'object') return false;
   const v = value as { kind?: unknown; holderId?: unknown };
   if (v.kind === 'holder') return typeof v.holderId === 'string' && v.holderId.length > 0;
-  return v.kind === 'unsorted' || v.kind === 'absent' || v.kind === 'paidNoShow';
+  return v.kind === 'deposit' || v.kind === 'unsorted' || v.kind === 'absent' || v.kind === 'paidNoShow';
 }
 
 export interface Groups {
@@ -101,6 +105,7 @@ export function toMoneySession(
   entries: Pick<SortEntry, 'playerId' | 'amount' | 'holderId' | 'paidByDeposit' | 'noShow'>[],
   expenses: { category: string; amount: number; holderId: string }[],
   deletedAt: string | null = null,
+  adjustments: { amount: number; note: string; holderId: string }[] = [],
 ): Session {
   return {
     id,
@@ -113,5 +118,6 @@ export function toMoneySession(
       paidTo: e.paidByDeposit ? DEPOSIT : e.holderId,
     })),
     expenses: expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holderId })),
+    adjustments: adjustments.map((a) => ({ amount: a.amount, note: a.note, paidTo: a.holderId })),
   };
 }

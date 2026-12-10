@@ -77,3 +77,11 @@ describe('helpers', () => {
     expect(parseEntry('   ', 'andi')).toBeNull();
   });
 });
+
+describe('guests written with spaces', () => {
+  it('reads "sellyn + 1" as a guest of sellyn, not a 1k payment', () => {
+    expect(parseEntry('sellyn + 1', 'al')).toMatchObject({ name: 'sellyn + 1', plusOneOf: 'sellyn', amount: null });
+    expect(parseEntry('aufa +2', 'al')).toMatchObject({ plusOneOf: 'aufa', amount: null });
+    expect(parseEntry('aufa+1 20k', 'al')).toMatchObject({ plusOneOf: 'aufa', amount: 20_000 });
+  });
+});

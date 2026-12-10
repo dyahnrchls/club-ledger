@@ -50,3 +50,35 @@ export function goneQuiet(
     return s.sessions >= minSessions && s.lastSeen !== null && s.lastSeen < cutoffIso;
   });
 }
+
+export interface MonthAttendance {
+  month: string; // "2026-04"
+  came: number;
+  held: number;
+}
+
+/** Per month: how many sessions were held and how many this player came to. */
+export function monthlyAttendance(playerId: string, sessions: Session[]): MonthAttendance[] {
+  const months = new Map<string, MonthAttendance>();
+  for (const s of live(sessions)) {
+    const month = s.date.slice(0, 7);
+    const m = months.get(month) ?? { month, came: 0, held: 0 };
+    m.held++;
+    if (came(s, playerId)) m.came++;
+    months.set(month, m);
+  }
+  return [...months.values()];
+}
+
+/** The account a player pays into most often (by id), or null if they never paid one. */
+export function usualHolder(playerId: string, sessions: Session[]): string | null {
+  const counts = new Map<string, number>();
+  for (const s of live(sessions)) {
+    for (const e of s.entries) {
+      if (e.playerId === playerId && e.paidTo && e.paidTo !== 'DEPOSIT') counts.set(e.paidTo, (counts.get(e.paidTo) ?? 0) + 1);
+    }
+  }
+  let best: string | null = null;
+  for (const [holder, n] of counts) if (best === null || n > counts.get(best)!) best = holder;
+  return best;
+}

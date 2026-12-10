@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { goneQuiet, playerStats } from '../src/attendance.ts';
+import { goneQuiet, monthlyAttendance, playerStats, usualHolder } from '../src/attendance.ts';
 import type { Session } from '../src/money.ts';
 
 const session = (date: string, players: string[], opts: { noShow?: string[]; deleted?: boolean } = {}): Session => ({
@@ -51,5 +51,29 @@ describe('goneQuiet', () => {
 
   it('ignores people with too few sessions', () => {
     expect(goneQuiet(['bagas'], sessions, '2026-12-30', { minSessions: 5, days: 60 })).toEqual([]);
+  });
+});
+
+describe('monthlyAttendance', () => {
+  it('counts sessions held and attended per month, skipping deleted ones', () => {
+    const all = [...sessions, session('2026-11-14', ['tia'], { deleted: true })];
+    expect(monthlyAttendance('bagas', all)).toEqual([
+      { month: '2026-10', came: 3, held: 5 },
+      { month: '2026-11', came: 0, held: 1 },
+    ]);
+  });
+});
+
+describe('usualHolder', () => {
+  it('picks the account paid most often, ignoring deposits and unpaid', () => {
+    const mixed: Session[] = [
+      session('2026-10-03', ['tia']),
+      { ...session('2026-10-10', []), entries: [{ playerId: 'tia', paidTo: 'CASH', amount: 30_000, noShow: false }] },
+      { ...session('2026-10-17', []), entries: [{ playerId: 'tia', paidTo: 'CASH', amount: 30_000, noShow: false }] },
+      { ...session('2026-10-24', []), entries: [{ playerId: 'tia', paidTo: 'DEPOSIT', amount: 30_000, noShow: false }] },
+      { ...session('2026-10-31', []), entries: [{ playerId: 'tia', paidTo: null, amount: 30_000, noShow: false }] },
+    ];
+    expect(usualHolder('tia', mixed)).toBe('CASH');
+    expect(usualHolder('nobody', mixed)).toBeNull();
   });
 });

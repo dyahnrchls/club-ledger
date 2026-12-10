@@ -3,7 +3,9 @@ import { redirect } from 'next/navigation';
 import { auth, signOut } from '../auth.ts';
 import { currentClub } from '../lib/club.ts';
 import { prisma } from '../lib/db.ts';
-import { clubSummary } from '../lib/ledger.ts';
+import { clubLedger, clubSummary } from '../lib/ledger.ts';
+import { DEPOSITS_ENABLED, HISTORY_MONEY_COMPLETE } from '../lib/features.ts';
+import { goneQuiet, playerStats } from '../attendance.ts';
 import { formatDay, formatRupiah } from '../lib/format.ts';
 import { SignIn } from './SignIn.tsx';
 
@@ -14,7 +16,29 @@ export default async function Home() {
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
 
-  const { balance, netBySession } = await clubSummary(club.id);
+  const [{ balance, netBySession, deposits }, events, players, outflows] = await Promise.all([
+    clubSummary(club.id),
+    clubLedger(club.id),
+    prisma.player.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
+    prisma.outflow.findMany({ where: { holder: { clubId: club.id } }, orderBy: { at: 'desc' }, take: 5 }),
+  ]);
+  const ledgerSessions = events.flatMap((e) => (e.kind === 'SESSION' ? [e.session] : []));
+  const stats = new Map(players.map((p) => [p.id, playerStats(p.id, ledgerSessions)]));
+  const nameOf = new Map(players.map((p) => [p.id, p.name]));
+  const top = [...stats].sort((a, b) => b[1].sessions - a[1].sessions).slice(0, 6);
+  const today = new Date().toISOString().slice(0, 10);
+  const quiet = goneQuiet(
+    players.map((p) => p.id),
+    ledgerSessions,
+    today,
+  )
+    .sort((a, b) => (stats.get(b)?.sessions ?? 0) - (stats.get(a)?.sessions ?? 0))
+    .slice(0, 5);
+  const depositIds = DEPOSITS_ENABLED ? Object.keys(deposits).filter((id) => deposits[id] !== 0) : [];
+  const depositPlayers = depositIds.length
+    ? await prisma.player.findMany({ where: { id: { in: depositIds } }, select: { id: true, name: true } })
+    : [];
+  depositPlayers.sort((a, b) => (deposits[b.id] ?? 0) - (deposits[a.id] ?? 0));
   const sessions = await prisma.session.findMany({
     where: { clubId: club.id, deletedAt: null },
     orderBy: { date: 'desc' },
@@ -34,7 +58,11 @@ export default async function Home() {
       <section className="card-dark" aria-label="Club balance">
         <div className="label">Club balance</div>
         <div className="display amount">{formatRupiah(balance.total)}</div>
-        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>Sorted payments minus expenses</div>
+        <div style={{ fontSize: 13, color: 'var(--muted-on-dark)' }}>
+          {HISTORY_MONEY_COMPLETE
+            ? 'Sorted payments minus expenses'
+            : 'Not final: old subsidies, photographer, chip-ins, transfers and Uang Keluar aren’t added yet'}
+        </div>
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -68,6 +96,91 @@ export default async function Home() {
           </ul>
         )}
       </section>
+
+      {quiet.length > 0 && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <h2 className="display h-section">Regulars gone quiet</h2>
+            <div className="small">5+ sessions, not seen in 60+ days</div>
+          </div>
+          <ul className="list card">
+            {quiet.map((id) => (
+              <li key={id}>
+                <Link href={`/players/${id}`} className="list-row list-link">
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{nameOf.get(id)}</div>
+                    <div className="small">{stats.get(id)?.sessions} sessions</div>
+                  </div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-hover)' }}>
+                    Last: {formatDay(stats.get(id)?.lastSeen ?? today).split(', ')[1]}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {top.length > 0 && top[0]![1].sessions > 0 && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <h2 className="display h-section">Most sessions</h2>
+            <Link href="/players" style={{ fontSize: 14, fontWeight: 600 }}>
+              All {players.length} players
+            </Link>
+          </div>
+          <div className="stats-3">
+            {top.map(([id, s]) => (
+              <Link key={id} href={`/players/${id}`} className="stat list-link">
+                <div className="display" style={{ fontSize: 20 }}>
+                  {s.sessions}
+                </div>
+                <div className="small">{nameOf.get(id)}</div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {outflows.length > 0 && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <h2 className="display h-section">Money out</h2>
+            <div className="small">Taken from the kas (uang keluar)</div>
+          </div>
+          <ul className="list card">
+            {outflows.map((o) => (
+              <li key={o.id} className="list-row">
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 600 }}>{o.note}</div>
+                  <div className="small">{formatDay(o.at.toISOString())}</div>
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--bad)' }}>−{formatRupiah(o.amount)}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {depositPlayers.length > 0 && (
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <h2 className="display h-section">Deposits</h2>
+            <div className="small">Paid in advance, used one session at a time</div>
+          </div>
+          <ul className="list card">
+            {depositPlayers.map((p) => (
+              <li key={p.id} className="list-row">
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{p.name}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: (deposits[p.id] ?? 0) < 0 ? 'var(--bad)' : 'var(--ink)' }}>
+                  {formatRupiah(deposits[p.id] ?? 0)}
+                  {(deposits[p.id] ?? 0) < 0 && <span className="small" style={{ color: 'var(--bad)' }}> owes</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="spacer" />
 

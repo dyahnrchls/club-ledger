@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clubBalance, defaultExpenses, depositBalance, DEPOSIT, priceFor, summarizeSession,
+  clubBalance, defaultExpenses, depositBalance, depositBalances, DEPOSIT, priceFor, summarizeSession,
   type AttendanceEntry, type LedgerEvent, type Session,
 } from '../src/money.ts';
 
@@ -117,5 +117,52 @@ describe('depositBalance', () => {
   it('is still charged when they paid by deposit but did not come', () => {
     const noShow: Session = { ...dec5, entries: [entry('rio', DEPOSIT, 30_000, true)] };
     expect(depositBalance('rio', [topup, { kind: 'SESSION', session: noShow }])).toBe(90_000);
+  });
+});
+
+describe('depositBalances', () => {
+  it('matches depositBalance for every player, skipping deleted sessions', () => {
+    const topups: LedgerEvent[] = [
+      { kind: 'DEPOSIT_TOPUP', playerId: 'rio', amount: 120_000, paidTo: 'HOLDER_A' },
+      { kind: 'DEPOSIT_TOPUP', playerId: 'sari', amount: 30_000, paidTo: 'HOLDER_A' },
+    ];
+    const events: LedgerEvent[] = [
+      ...topups,
+      { kind: 'SESSION', session: dec5 },
+      { kind: 'SESSION', session: { ...dec5, id: 'gone', deletedAt: 'x' } },
+      { kind: 'TRANSFER', from: 'HOLDER_A', to: 'HOLDER_B', amount: 10_000 },
+    ];
+    const all = depositBalances(events);
+    expect(all.rio).toBe(depositBalance('rio', events));
+    expect(all.sari).toBe(30_000);
+  });
+});
+
+describe('adjustments', () => {
+  it('count in a session’s net and the club balance, either sign', () => {
+    const withAdj: Session = {
+      ...dec5,
+      adjustments: [
+        { amount: 100_000, note: 'Chip-in', paidTo: 'HOLDER_A' },
+        { amount: -40_000, note: 'Difference to the notes', paidTo: 'HOLDER_B' },
+      ],
+    };
+    const plain = summarizeSession(dec5);
+    const s = summarizeSession(withAdj);
+    expect(s.adjustments).toBe(60_000);
+    expect(s.net).toBe(plain.net + 60_000);
+
+    const before = clubBalance([{ kind: 'SESSION', session: dec5 }]);
+    const after = clubBalance([
+      { kind: 'SESSION', session: withAdj },
+      { kind: 'ADJUSTMENT', holder: 'HOLDER_A', amount: 1_000_000, note: 'Opening balance' },
+    ]);
+    expect(after.total).toBe(before.total + 60_000 + 1_000_000);
+    expect(after.byHolder.HOLDER_B).toBe((before.byHolder.HOLDER_B ?? 0) - 40_000);
+  });
+
+  it('must be whole rupiah', () => {
+    expect(() => summarizeSession({ ...dec5, adjustments: [{ amount: 0.5, note: 'x', paidTo: 'HOLDER_A' }] })).toThrow(/whole rupiah/);
+    expect(() => clubBalance([{ kind: 'ADJUSTMENT', holder: 'HOLDER_A', amount: 1.5, note: 'x' }])).toThrow(/whole rupiah/);
   });
 });

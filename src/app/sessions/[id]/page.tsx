@@ -3,6 +3,7 @@ import { auth } from '../../../auth.ts';
 import { prisma } from '../../../lib/db.ts';
 import { currentClub } from '../../../lib/club.ts';
 import { formatDay } from '../../../lib/format.ts';
+import { clubSummary } from '../../../lib/ledger.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { SortBoard } from './SortBoard.tsx';
 
@@ -21,11 +22,14 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       include: {
         attendance: { include: { player: { select: { name: true, type: true } } } },
         expenses: { orderBy: { id: 'asc' } },
+        topups: { include: { player: { select: { name: true } } }, orderBy: { paidAt: 'asc' } },
+        adjustments: { orderBy: { at: 'asc' } },
       },
     }),
     prisma.holder.findMany({ where: { clubId: club.id }, select: { id: true, name: true } }),
   ]);
   if (!s) notFound();
+  const { deposits } = await clubSummary(club.id);
 
   // Organizers' accounts first, Cash last.
   holders.sort((a, b) => Number(a.name === 'Cash') - Number(b.name === 'Cash') || a.name.localeCompare(b.name));
@@ -67,6 +71,9 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
           noShow: a.noShow,
         }))}
         expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount, holderId: x.holderId }))}
+        topups={s.topups.map((t) => ({ id: t.id, playerId: t.playerId, name: t.player.name, amount: t.amount, holderId: t.holderId }))}
+        deposits={deposits}
+        adjustments={s.adjustments.map((a) => ({ id: a.id, amount: a.amount, note: a.note, holderId: a.holderId }))}
       />
     </main>
   );

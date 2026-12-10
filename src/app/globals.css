@@ -184,3 +184,17 @@ button.group-row:hover { background: #f8f6f1; }
 .dashed { width: 100%; min-height: 44px; border: 1.5px dashed #c9c4b8; border-radius: 10px; background: transparent; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; }
 .expense-form { display: flex; flex-direction: column; gap: 12px; padding: 12px 10px 4px; }
 .input-wrap select { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font-size: 15px; color: var(--ink); height: 100%; }
+
+.dep-badge { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 99px; background: #e8f0fb; color: #1e3a8a; white-space: nowrap; }
+.dep-badge[data-negative='true'] { background: #fef2f2; color: var(--bad); }
+.move-deposit { border: 0; background: #1e3a8a; color: #fff; }
+
+.btn-outline { background: transparent; color: var(--ink); border: 1px solid var(--ink); height: 44px; font-size: 14px; border-radius: 12px; }
+.btn-outline:hover, .btn-outline[aria-expanded='true'] { background: var(--ink); color: #fff; }
+.tag-outline { background: transparent; border: 1px solid #e3e0d8; }
+.legend { display: inline-flex; align-items: center; gap: 4px; }
+.swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.bars { height: 140px; display: flex; align-items: stretch; gap: 6px; }
+.bar-col { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.bar-held { width: 100%; background: #e3e0d8; border-radius: 4px; display: flex; align-items: flex-end; min-height: 4px; }
+.bar-came { width: 100%; background: var(--accent); border-radius: 4px; }

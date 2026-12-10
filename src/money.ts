@@ -42,15 +42,28 @@ export interface Expense {
   paidFrom: HolderId;
 }
 
+/** Other money in (+) or out (−) at a session: chip-ins, subsidies, corrections. */
+export interface Adjustment {
+  amount: number;
+  note: string;
+  paidTo: HolderId;
+}
+
 export interface Session {
   id: string;
   date: string; // ISO date, e.g. "2026-12-05"
   entries: AttendanceEntry[];
   expenses: Expense[];
+  adjustments?: Adjustment[];
   deletedAt?: string | null;
 }
 
 export const GOR_COST = 110_000;
+
+/** Adjustments can be negative, but are still whole rupiah. */
+export function assertSigned(amount: number): void {
+  if (!Number.isInteger(amount)) throw new Error(`Invalid amount: ${amount}. Use whole rupiah.`);
+}
 
 export function assertAmount(amount: number): void {
   if (!Number.isInteger(amount) || amount < 0) {
@@ -74,7 +87,9 @@ export interface SessionSummary {
   /** Paid from deposits that were already counted when topped up. */
   depositUsed: number;
   expenses: number;
-  /** collected − expenses. Matches "total pendapatan" in the old notes. */
+  /** Sum of other money in (+) and out (−). */
+  adjustments: number;
+  /** collected − expenses + adjustments. Matches "total pendapatan" in the old notes. */
   net: number;
   /** Came but nobody received their money yet. */
   unpaid: string[];
@@ -106,8 +121,14 @@ export function summarizeSession(session: Session): SessionSummary {
     expenses += x.amount;
   }
 
+  let adjustments = 0;
+  for (const a of session.adjustments ?? []) {
+    assertSigned(a.amount);
+    adjustments += a.amount;
+  }
+
   const collected = Object.values(collectedByHolder).reduce((a, b) => a + b, 0);
-  return { collectedByHolder, collected, depositUsed, expenses, net: collected - expenses, unpaid, attended };
+  return { collectedByHolder, collected, depositUsed, expenses, adjustments, net: collected - expenses + adjustments, unpaid, attended };
 }
 
 /** Everything that changes the club's money. */
@@ -117,7 +138,9 @@ export type LedgerEvent =
   /** Moving money between holders (e.g. the kas goes over 2jt and moves to another organizer). Total doesn't change. */
   | { kind: 'TRANSFER'; from: HolderId; to: HolderId; amount: number }
   /** Money leaving the club ("uang keluar"). */
-  | { kind: 'OUTFLOW'; from: HolderId; amount: number; note: string };
+  | { kind: 'OUTFLOW'; from: HolderId; amount: number; note: string }
+  /** Other money in (+) or out (−) not tied to a session, e.g. the opening balance. */
+  | { kind: 'ADJUSTMENT'; holder: HolderId; amount: number; note: string };
 
 const isLive = (e: LedgerEvent) => e.kind !== 'SESSION' || !e.session.deletedAt;
 
@@ -139,6 +162,7 @@ export function clubBalance(events: LedgerEvent[]): ClubBalance {
         const s = summarizeSession(ev.session);
         for (const [h, n] of Object.entries(s.collectedByHolder)) add(h, n);
         for (const x of ev.session.expenses) add(x.paidFrom, -x.amount);
+        for (const a of ev.session.adjustments ?? []) add(a.paidTo, a.amount);
         break;
       }
       case 'DEPOSIT_TOPUP':
@@ -154,11 +178,30 @@ export function clubBalance(events: LedgerEvent[]): ClubBalance {
         assertAmount(ev.amount);
         add(ev.from, -ev.amount);
         break;
+      case 'ADJUSTMENT':
+        assertSigned(ev.amount);
+        add(ev.holder, ev.amount);
+        break;
     }
   }
 
   const total = Object.values(byHolder).reduce((a, b) => a + b, 0);
   return { total, byHolder };
+}
+
+/** Every player's deposit balance at once (players with no deposit activity are left out). */
+export function depositBalances(events: LedgerEvent[]): Record<string, number> {
+  const balances: Record<string, number> = {};
+  const add = (playerId: string, n: number) => {
+    balances[playerId] = (balances[playerId] ?? 0) + n;
+  };
+  for (const ev of events.filter(isLive)) {
+    if (ev.kind === 'DEPOSIT_TOPUP') add(ev.playerId, ev.amount);
+    if (ev.kind === 'SESSION') {
+      for (const e of ev.session.entries) if (e.paidTo === DEPOSIT) add(e.playerId, -e.amount);
+    }
+  }
+  return balances;
 }
 
 /** Top-ups minus sessions paid from the deposit (deleted sessions give it back). */

@@ -91,17 +91,21 @@ export function parseEntry(raw: string, section: LegacySection): LegacyEntry | n
   }
   const noShow = note !== null && /gak dateng|ga dateng|tidak datang/i.test(note);
 
+  // "sellyn + 1" is a guest, not "sellyn" paying 1k: take the "+ 1" off before reading amounts.
+  let plusOneOf: string | null = null;
+  const spacedPlus = text.match(/^(.+?)\s*\+\s*\d+\s*$/);
+  if (spacedPlus) plusOneOf = spacedPlus[1]!.trim().toLowerCase();
+
   let amount: number | null = null;
-  const amt = text.match(/\s+(\d+\s*(?:k|rb)?)(\s+.*)?$/i);
+  const amt = plusOneOf ? null : text.match(/\s+(\d+\s*(?:k|rb)?)(\s+.*)?$/i);
   if (amt) {
     amount = parseAmount(amt[1]!);
     if (amt[2]) note = [note, amt[2].trim()].filter(Boolean).join('; ');
     text = text.slice(0, amt.index).trim();
   }
 
-  let plusOneOf: string | null = null;
   const plus = text.match(/^(.+?)\s*\+\s*\d+$/) ?? text.match(/^temen\s+(.+)$/i);
-  if (plus) plusOneOf = plus[1]!.trim().toLowerCase();
+  if (!plusOneOf && plus) plusOneOf = plus[1]!.trim().toLowerCase();
 
   const name = text.toLowerCase().replace(/\s+/g, ' ');
   if (!name) return null;

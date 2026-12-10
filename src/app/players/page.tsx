@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { auth } from '../../auth.ts';
 import { currentClub } from '../../lib/club.ts';
-import { clubPlayerSummaries } from '../../lib/players.ts';
+import { clubPlayerSummaries, organizerNames } from '../../lib/players.ts';
 import { BackLink } from '../BackLink.tsx';
 import { PlayerList } from './PlayerList.tsx';
 
@@ -12,7 +12,9 @@ export default async function PlayersPage() {
   if (!session) redirect('/');
   const club = await currentClub(session.user.id);
   if (!club) redirect('/setup');
-  const { players } = await clubPlayerSummaries(club.id);
+  const [{ players: all }, organizers] = await Promise.all([clubPlayerSummaries(club.id), organizerNames(club.id)]);
+  // Organizers play too, but they run the club: keep their records, just leave them off this list.
+  const players = all.filter((p) => !organizers.has(p.name.trim().toLowerCase()));
 
   return (
     <main className="screen">

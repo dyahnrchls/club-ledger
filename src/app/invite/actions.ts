@@ -64,7 +64,12 @@ export async function acceptInvite(_prev: AcceptInviteState, formData: FormData)
       if (!invite || claimed.count === 0) throw new InviteGone();
       await tx.clubOrganizer.create({ data: { clubId: invite.clubId, userId, role: 'ORGANIZER' } });
       // Where transfers to this organizer are sorted.
-      await tx.holder.create({ data: { clubId: invite.clubId, name: `${parsed.name} · transfer` } });
+      // Reuse it if one already exists (e.g. made by an import), so it doesn't show up twice.
+      const name = `${parsed.name} · transfer`;
+      const existing = await tx.holder.findFirst({
+        where: { clubId: invite.clubId, name: { equals: name, mode: 'insensitive' } },
+      });
+      if (!existing) await tx.holder.create({ data: { clubId: invite.clubId, name } });
     });
   } catch (error) {
     if (error instanceof InviteGone) {

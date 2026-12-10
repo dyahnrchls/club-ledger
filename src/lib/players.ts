@@ -21,3 +21,14 @@ export async function clubPlayerSummaries(clubId: string) {
   list.sort((a, b) => b.stats.sessions - a.stats.sessions || a.name.localeCompare(b.name));
   return { players: list, sessions };
 }
+
+const TRANSFER_SUFFIX = ' · transfer';
+
+/** Lowercase names of the club's organizers, taken from their "<name> · transfer" accounts. */
+export async function organizerNames(clubId: string): Promise<Set<string>> {
+  const holders = await prisma.holder.findMany({
+    where: { clubId, name: { endsWith: TRANSFER_SUFFIX } },
+    select: { name: true },
+  });
+  return new Set(holders.map((h) => h.name.slice(0, -TRANSFER_SUFFIX.length).trim().toLowerCase()));
+}

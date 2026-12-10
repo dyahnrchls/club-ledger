@@ -46,6 +46,8 @@ model Club {
   memberPrice Int             @default(20000)
   reclubPrice Int             @default(30000)
   gorCost     Int             @default(110000)
+  /// What a week should bring in (net). Below it, organizers may chip in; skipping is fine.
+  weeklyTarget Int            @default(500000)
   organizers  ClubOrganizer[]
   invites     Invite[]
   holders     Holder[]

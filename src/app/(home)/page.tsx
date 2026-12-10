@@ -10,7 +10,8 @@ import { timed } from '../../lib/perf.ts';
 import { HISTORY_MONEY_COMPLETE } from '../../lib/features.ts';
 import { quietRegulars } from '../../attendance.ts';
 import { summarizeSession } from '../../money.ts';
-import { formatDay, formatRupiah } from '../../lib/format.ts';
+import { formatDay, formatRupiah, todayIn } from '../../lib/format.ts';
+import { coveredInMonth } from '../../lib/target.ts';
 import { SignIn } from '../SignIn.tsx';
 import { InviteOrganizer } from '../InviteOrganizer.tsx';
 import { UndoFromLink } from '../UndoFromLink.tsx';
@@ -21,7 +22,9 @@ async function loadHome(userId: string) {
   const club = await currentClub(userId);
   if (!club) redirect('/setup');
 
-  const [balance, players, outflows, organizers, sessions, deleted] = await Promise.all([
+  const month = todayIn().slice(0, 7);
+  const monthStart = new Date(`${month}-01T00:00:00Z`);
+  const [balance, players, outflows, organizers, sessions, deleted, chipIns] = await Promise.all([
     clubBalanceSql(club.id),
     clubPlayerCounts(club.id),
     prisma.outflow.findMany({ where: { holder: { clubId: club.id } }, orderBy: { at: 'desc' }, take: 5 }),
@@ -45,8 +48,17 @@ async function loadHome(userId: string) {
       },
     }),
     recentlyDeleted(prisma, club.id),
+    // Chip-ins of this month's sessions: "covered by organizers this month".
+    prisma.adjustment.findMany({
+      where: { kind: 'CHIP_IN', session: { clubId: club.id, deletedAt: null, date: { gte: monthStart } } },
+      select: { amount: true, kind: true, session: { select: { date: true } } },
+    }),
   ]);
-  return { club, balance, players, outflows, organizers, sessions, deleted };
+  const covered = coveredInMonth(
+    chipIns.map((c) => ({ amount: c.amount, kind: c.kind, date: c.session!.date.toISOString().slice(0, 10) })),
+    month,
+  );
+  return { club, balance, players, outflows, organizers, sessions, deleted, covered };
 }
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ undo?: string; msg?: string; t?: string }> }) {
@@ -54,7 +66,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
   if (!session) return <SignIn />;
   const { undo, msg, t } = await searchParams;
 
-  const { club, balance, players, outflows, organizers, sessions, deleted } = await timed('Home', () => loadHome(session.user.id));
+  const { club, balance, players, outflows, organizers, sessions, deleted, covered } = await timed('Home', () => loadHome(session.user.id));
 
   // Owner first, then by name.
   organizers.sort((a, b) => Number(a.role !== 'OWNER') - Number(b.role !== 'OWNER') || a.user.name.localeCompare(b.user.name));
@@ -86,6 +98,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ u
             ? 'Sorted payments minus expenses'
             : 'Not final: old subsidies, photographer, chip-ins, transfers and Uang Keluar aren’t added yet'}
         </div>
+        {covered > 0 && (
+          <div style={{ fontSize: 13, color: 'var(--faint-on-dark)' }}>{formatRupiah(covered)} covered by organizers this month</div>
+        )}
       </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

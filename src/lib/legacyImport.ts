@@ -65,6 +65,8 @@ export interface PlannedSession {
   date: string;
   entries: PlannedEntry[];
   topups: { player: string; holder: string; amount: number }[];
+  /** An organizer paying more than their own price: the extra is a chip in, by their own account. */
+  chipIns: { player: string; holder: string; amount: number }[];
   expenses: { category: string; amount: number; holder: string }[];
   notes: string[];
 }
@@ -141,6 +143,13 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
     return holder;
   };
 
+  // Organizers are the people with their own "<name> · transfer" account: "al 30" is Alyssa.
+  const organizerHolder = new Map(
+    Object.values(config.holders)
+      .filter((h) => / · transfer$/.test(h))
+      .map((h) => [h.replace(/ · transfer$/, '').toLowerCase(), h]),
+  );
+
   const flagged: FlaggedLine[] = [];
   const usedChoices = new Set<string>();
   const choiceFor = (date: string, line: string): PaymentChoice | null => {
@@ -156,6 +165,7 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
       date: s.date,
       entries: [],
       topups: [],
+      chipIns: [],
       expenses: config.courtCost > 0 ? [{ category: 'GOR', amount: config.courtCost, holder: config.courtHolder }] : [],
       notes: [],
     };
@@ -177,6 +187,16 @@ export function planLegacyImport(sessions: LegacySession[], config: LegacyConfig
         // Paid by deposit adds nothing: the deposit was counted as other money when it was paid.
         out.entries.push({ player: name, amount: 0, holder: null, deposit: true, noShow: e.noShow });
         if (/\butang$/.test(e.name)) out.notes.push(`${name}: "utang", counted as paid from deposit`);
+        continue;
+      }
+
+      // An organizer pays the member price for themselves; anything above it is a chip in.
+      const own = organizerHolder.get(name.toLowerCase());
+      if (where && own && e.amount !== null && e.amount > price && !attended.has(name)) {
+        attended.add(name);
+        out.entries.push({ player: name, amount: price, holder: where, deposit: false, noShow: e.noShow });
+        out.chipIns.push({ player: name, holder: own, amount: e.amount - price });
+        out.notes.push(`${name} ${e.amount / 1000}k: ${price / 1000}k own fee + ${(e.amount - price) / 1000}k chip in`);
         continue;
       }
 
@@ -281,8 +301,11 @@ export function planLedger(plan: LegacyPlan): LedgerEvent[] {
           noShow: e.noShow,
         })),
         expenses: s.expenses.map((x) => ({ category: x.category, amount: x.amount, paidFrom: x.holder })),
-        // Deposits: other money of the session they were paid at.
-        adjustments: s.topups.map((t) => ({ kind: 'DEPOSIT' as const, amount: t.amount, note: `Deposit ${t.player}`, paidTo: t.holder })),
+        // Deposits and chip-ins: other money of the session they were paid at.
+        adjustments: [
+          ...s.topups.map((t) => ({ kind: 'DEPOSIT' as const, amount: t.amount, note: `Deposit ${t.player}`, paidTo: t.holder })),
+          ...s.chipIns.map((c) => ({ kind: 'CHIP_IN' as const, amount: c.amount, note: `Chip in ${c.player}`, paidTo: c.holder })),
+        ],
       },
     }),
   );

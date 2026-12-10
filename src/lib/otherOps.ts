@@ -140,3 +140,31 @@ registerUndo('other.delete', async (tx, { before }) => {
     data: { id: b.id, kind: b.kind, amount: b.amount, holderId: b.holderId, playerId: b.playerId, weeks: b.weeks, note: b.note, at: new Date(b.at), sessionId: b.sessionId, source: b.source },
   });
 });
+
+/**
+ * "Chip in to reach the target": one line per organizer (by their own account), all in one
+ * logged change so one Undo takes them all back.
+ */
+export async function addChipIns(db: Db, actor: Actor, sessionId: string, rows: { holderId: string; amount: number }[]): Promise<OpResult> {
+  const s = await ownSession(db, actor, sessionId);
+  if (rows.length === 0) throw new OpError('Enter an amount for at least one organizer.');
+  const holderName = await holderNames(db, actor.clubId);
+  for (const r of rows) {
+    if (!holderName(r.holderId)) throw new OpError('That account isn’t part of this club.');
+    if (!Number.isInteger(r.amount) || r.amount <= 0 || r.amount > MAX_AMOUNT) throw new OpError('Chip in amounts are whole rupiah, more than 0.');
+  }
+  const named = rows.map((r) => ({ ...r, who: shortHolder(holderName(r.holderId)) }));
+  const audit = await db.$transaction(async (tx) => {
+    const ids: string[] = [];
+    for (const r of rows) {
+      const row = await tx.adjustment.create({ data: { kind: 'CHIP_IN', holderId: r.holderId, amount: r.amount, note: 'Chip in', sessionId: s.id }, select: { id: true } });
+      ids.push(row.id);
+    }
+    return tx.auditLog.create({ data: { clubId: actor.clubId, sessionId: s.id, actorId: actor.userId, action: 'chipin.add', after: { ids, rows: named } } });
+  });
+  return { auditId: audit.id, summary: `Chip in: ${named.map((r) => `${r.who} ${formatRupiah(r.amount)}`).join(', ')}` };
+}
+
+registerUndo('chipin.add', async (tx, { after }) => {
+  await tx.adjustment.deleteMany({ where: { id: { in: (after.ids as string[]) ?? [] } } });
+});

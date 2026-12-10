@@ -213,3 +213,31 @@ describe('big amounts and deposit notes', () => {
     expect(planWith({ 'rio 12k': 'topup' }).unusedChoices).toEqual([{ date: '2026-11-07', line: 'rio 12k' }]);
   });
 });
+
+describe('organizers pay their own price; anything above is a chip in', () => {
+  // As on 5 Dec: "al 30" in Alyssa's list. Alyssa is a member (20k).
+  const week = 'Basket, 5 Desember 2026\nandi\n1. andi 30\n2. hendra\n3. tia 20\nsinta\n1. sinta 20';
+  const base: LegacyConfig = { ...config, courtCost: 0, aliases: { andi: 'Andi', sinta: 'Sinta' }, paymentChoices: undefined };
+  const members = 'Basket, 28 November 2026\nandi\n1. andi 20\n';
+  const plan = planLegacyImport(parseLegacyNotes(`${week}\n${members}`, { holders: ['andi', 'sinta'] }), base);
+  const s = plan.sessions.find((x) => x.date === '2026-12-05')!;
+
+  it('“andi 30” → Andi 20k + 10k chip in, by his own account', () => {
+    expect(s.entries.find((e) => e.player === 'Andi')).toEqual({ player: 'Andi', amount: 20_000, holder: 'Andi · transfer', deposit: false, noShow: false });
+    expect(s.chipIns).toEqual([{ player: 'Andi', holder: 'Andi · transfer', amount: 10_000 }]);
+    expect(s.notes).toContain('Andi 30k: 20k own fee + 10k chip in');
+    expect(plan.flagged).toEqual([]); // not a question: organizers always pay their price
+  });
+
+  it('the week’s total stays what the notes say', () => {
+    const net = planLedger(plan)
+      .filter((e) => e.kind === 'SESSION' && e.session.date === '2026-12-05')
+      .reduce((sum, e) => sum + (e.kind === 'SESSION' ? summarizeSession(e.session).net : 0), 0);
+    expect(net).toBe(30_000 + 30_000 + 20_000 + 20_000);
+  });
+
+  it('an organizer paying exactly their price has no chip in', () => {
+    expect(s.entries.find((e) => e.player === 'Sinta')).toMatchObject({ amount: 20_000 });
+    expect(plan.sessions.find((x) => x.date === '2026-11-28')!.chipIns).toEqual([]);
+  });
+});

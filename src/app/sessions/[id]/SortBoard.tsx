@@ -18,6 +18,7 @@ import { normalize } from '../../../match.ts';
 import { summarizeSession } from '../../../money.ts';
 import { UndoBar, type Undoable } from '../../UndoBar.tsx';
 import { OtherMoney, type OtherRow } from './OtherMoney.tsx';
+import { ChipIn } from './ChipIn.tsx';
 
 export interface ExpenseRow {
   id: string;
@@ -50,6 +51,8 @@ interface Props {
   roster: RosterPlayer[];
   /** Price for a brand-new player (the club's Reclub price). */
   newPlayerPrice: number;
+  /** The club's weekly target (net). 0: none. */
+  weeklyTarget: number;
   /** History and Delete, shown above the footer. */
   children?: ReactNode;
 }
@@ -60,7 +63,7 @@ const shortName = (h: HolderRef) => h.name.replace(/\s*·\s*transfer$/i, '');
 type Run = (work: () => Promise<ActionResult>, after?: (r: ActionResult) => void) => void;
 
 export function SortBoard(props: Props) {
-  const { sessionId, date, status, editable, holders, entries, expenses, other, weeklyCost, roster, newPlayerPrice, children } = props;
+  const { sessionId, date, status, editable, holders, entries, expenses, other, weeklyCost, roster, newPlayerPrice, weeklyTarget, children } = props;
   const [optimistic, applyOptimistic] = useOptimistic(entries, (state: SortEntry[], move: { ids: string[]; target: MoveTarget }) =>
     applyMove(state, move.ids, move.target),
   );
@@ -186,6 +189,17 @@ export function SortBoard(props: Props) {
       <OtherMoney sessionId={sessionId} rows={other} holders={holders} roster={roster} editable={editable} run={run} pending={pending} />
 
       <Expenses sessionId={sessionId} expenses={expenses} weeklyCost={weeklyCost} editable={editable} run={run} pending={pending} />
+
+      {unsortedCount === 0 && optimistic.length > 0 && (
+        <ChipIn
+          sessionId={sessionId}
+          net={summary.net}
+          target={weeklyTarget}
+          organizers={holders.filter((h) => h.name !== 'Cash').sort((a, b) => a.name.localeCompare(b.name))}
+          run={run}
+          pending={pending}
+        />
+      )}
 
       {error && (
         <div className="notice notice-bad" role="alert">

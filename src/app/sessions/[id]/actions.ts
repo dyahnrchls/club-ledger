@@ -5,7 +5,10 @@ import { prisma } from '../../../lib/db.ts';
 import { attempt, currentActor, type ActionResult } from '../../../lib/actor.ts';
 import { parseExpenseForm } from '../../../lib/expenseForm.ts';
 import * as ops from '../../../lib/sessionOps.ts';
-import { addOther, deleteOther, parseOtherForm, type OtherInput } from '../../../lib/otherOps.ts';
+import { addChipIns, addOther, deleteOther, parseOtherForm, type OtherInput } from '../../../lib/otherOps.ts';
+import { chipInRows, shortOfTarget, type ChipInChoice } from '../../../lib/target.ts';
+import { summarizeSession } from '../../../money.ts';
+import { toMoneySession } from '../../../lib/sort.ts';
 import { isMoveTarget } from '../../../lib/sort.ts';
 
 export type { ActionResult };
@@ -16,7 +19,7 @@ function done<T extends object>(sessionId: string, result: T): T {
   return result;
 }
 
-const run = <T extends object>(sessionId: string, work: (actor: ops.Actor) => Promise<T>) =>
+const run = <T extends object>(sessionId: string, work: (actor: Awaited<ReturnType<typeof currentActor>>) => Promise<T>) =>
   attempt(async () => done(sessionId, await work(await currentActor())));
 
 export async function moveEntries(sessionId: string, ids: string[], target: unknown): Promise<ActionResult> {
@@ -74,4 +77,23 @@ export async function addOtherMoney(sessionId: string, input: OtherInput): Promi
 
 export async function deleteOtherMoney(sessionId: string, id: string): Promise<ActionResult> {
   return run(sessionId, (actor) => deleteOther(prisma, actor, sessionId, String(id)));
+}
+
+/**
+ * "Chip in to reach the target". The gap is worked out again here from what's saved, so two
+ * organizers tapping at once can't both cover the same gap.
+ */
+export async function chipIn(sessionId: string, choice: ChipInChoice): Promise<ActionResult> {
+  return run(sessionId, async (actor) => {
+    const s = await prisma.session.findFirst({
+      where: { id: sessionId, clubId: actor.clubId, deletedAt: null },
+      include: { attendance: true, expenses: true, adjustments: true },
+    });
+    if (!s) throw new ops.OpError('This session was deleted or isn’t part of your club.');
+    const net = summarizeSession(toMoneySession(s.id, '', s.attendance, s.expenses, null, s.adjustments)).net;
+    const short = shortOfTarget(net, actor.club.weeklyTarget);
+    if (choice.kind !== 'custom' && short === 0) throw new ops.OpError('The target is already reached.');
+    const organizers = (await prisma.holder.findMany({ where: { clubId: actor.clubId, NOT: { name: 'Cash' } }, orderBy: { name: 'asc' } })).map((h) => h.id);
+    return addChipIns(prisma, actor, sessionId, chipInRows(choice, short, organizers));
+  });
 }

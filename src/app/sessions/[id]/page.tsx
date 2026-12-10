@@ -97,6 +97,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         holders={holders}
         weeklyCost={{ name: 'GOR', amount: club.gorCost }}
         newPlayerPrice={club.reclubPrice}
+        weeklyTarget={club.weeklyTarget}
         roster={roster.map((p) => ({ id: p.id, name: p.name, type: p.type, price: priceFor(p, prices), aliases: p.aliases.map((a) => a.alias) }))}
         entries={s.attendance.map((a) => ({
           id: a.id,

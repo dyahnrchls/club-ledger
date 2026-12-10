@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../src/lib/db.ts';
-import { addOther, deleteOther, parseOtherForm } from '../src/lib/otherOps.ts';
+import { addChipIns, addOther, deleteOther, parseOtherForm } from '../src/lib/otherOps.ts';
 import { moveEntries, undo } from '../src/lib/sessionOps.ts';
 import { clubBalanceSql } from '../src/lib/ledger.ts';
 import { summarizeSession } from '../src/money.ts';
@@ -141,5 +141,29 @@ describe('parseOtherForm', () => {
   it('weeks are optional', () => {
     const r = parseOtherForm({ kind: 'DEPOSIT', amount: '60k', holderId: 'h', playerId: 'p', weeks: ' ' });
     expect(r).toMatchObject({ ok: true, data: { weeks: null, note: 'Deposit' } });
+  });
+});
+
+describe('chip in to reach the target', () => {
+  it('custom amounts are saved per organizer in one logged change; one Undo takes them all back', async () => {
+    const { auditId, summary } = await addChipIns(db, actor, 'w2', [
+      { holderId: 'al', amount: 10_000 },
+      { holderId: 'dy', amount: 20_000 },
+    ]);
+    expect(summary).toBe('Chip in: Alyssa Rp 10.000, Dyah Rp 20.000');
+    expect(await db.adjustment.findMany({ select: { kind: true, holderId: true, amount: true }, orderBy: { holderId: 'asc' } })).toEqual([
+      { kind: 'CHIP_IN', holderId: 'al', amount: 10_000 },
+      { kind: 'CHIP_IN', holderId: 'dy', amount: 20_000 },
+    ]);
+    expect(await net('w2')).toBe(20_000 + 30_000);
+    expect(await db.auditLog.count()).toBe(1);
+    await undo(db, actor, auditId, new Date());
+    expect(await db.adjustment.count()).toBe(0);
+  });
+
+  it('refuses nothing to add, a stranger’s account or a bad amount', async () => {
+    await expect(addChipIns(db, actor, 'w2', [])).rejects.toThrow('at least one');
+    await expect(addChipIns(db, actor, 'w2', [{ holderId: 'nope', amount: 1 }])).rejects.toThrow('isn’t part');
+    await expect(addChipIns(db, actor, 'w2', [{ holderId: 'al', amount: 0 }])).rejects.toThrow('more than 0');
   });
 });

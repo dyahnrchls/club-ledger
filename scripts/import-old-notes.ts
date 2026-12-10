@@ -119,10 +119,19 @@ if (!write) {
         },
         // Expenses come from the one club balance: no account.
         expenses: { createMany: { data: s.expenses.map((x) => ({ category: x.category, amount: x.amount })) } },
-        // Deposits are other money, counted once in this session.
+        // Deposits and organizers' chip-ins are other money, counted once in this session.
         adjustments: {
           createMany: {
-            data: s.topups.map((t) => ({
+            data: [
+              ...s.chipIns.map((c) => ({
+                kind: 'CHIP_IN' as const,
+                holderId: hid(c.holder),
+                amount: c.amount,
+                note: 'Chip in',
+                at: new Date(`${s.date}T00:00:00Z`),
+                source: 'legacy-chipin',
+              })),
+              ...s.topups.map((t) => ({
               kind: 'DEPOSIT' as const,
               playerId: pid(t.player),
               holderId: hid(t.holder),
@@ -130,7 +139,8 @@ if (!write) {
               note: 'Deposit',
               at: new Date(`${s.date}T00:00:00Z`),
               source: 'legacy-deposit', // not 'legacy': sync-old-money.ts replaces those
-            })),
+              })),
+            ],
           },
         },
         auditLogs: { create: { clubId: club.id, actorId: owner.userId, action: 'session.import.legacy', after: { notes: s.notes } } },

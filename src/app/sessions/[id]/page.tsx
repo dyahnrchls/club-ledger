@@ -13,6 +13,9 @@ import { DeleteSession } from './DeleteSession.tsx';
 
 export const metadata = { title: 'Session · Club Ledger' };
 
+/** The session page shows the latest few; the rest are on /history. */
+const SESSION_HISTORY_ROWS = 5;
+
 /** "Dyah Nurcahyani" → "Dyah": the History reads like the notes did. */
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
@@ -20,10 +23,10 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   const [{ id }, { edit }] = await Promise.all([params, searchParams]);
   const session = await auth();
   if (!session) redirect('/');
-  const { club, s, roster, history } = await timed('Session', async () => {
+  const { club, s, roster, history, changes } = await timed('Session', async () => {
     const club = await currentClub(session.user.id);
     if (!club) redirect('/setup');
-    const [s, roster, history] = await Promise.all([
+    const [s, roster, history, changes] = await Promise.all([
       prisma.session.findFirst({
         where: { id, clubId: club.id, deletedAt: null },
         include: {
@@ -40,12 +43,13 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
       }),
       prisma.auditLog.findMany({
         where: { sessionId: id, session: { clubId: club.id } },
-        orderBy: { at: 'desc' },
-        take: 100,
+        orderBy: [{ at: 'desc' }, { id: 'desc' }],
+        take: SESSION_HISTORY_ROWS,
         select: { id: true, action: true, before: true, after: true, at: true, actorId: true, actor: { select: { name: true } } },
       }),
+      prisma.auditLog.count({ where: { sessionId: id, clubId: club.id } }),
     ]);
-    return { club, s, roster, history };
+    return { club, s, roster, history, changes };
   });
   if (!s) notFound();
 
@@ -126,6 +130,8 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           rows={history.map((h) => ({ ...h, at: h.at.toISOString(), actorName: firstName(h.actor.name) }))}
           ctx={{ holderName: (hid) => holderNames.get(hid), entryName: (eid) => entryNames.get(eid) }}
           actorOrder={actorOrder}
+          subtitle="Latest changes"
+          more={changes > history.length ? { href: `/history?session=${s.id}`, label: `See all ${changes} changes →` } : undefined}
         />
         <DeleteSession sessionId={s.id} />
       </SortBoard>

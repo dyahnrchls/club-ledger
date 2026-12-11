@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { auth } from '../../auth.ts';
 import { currentClub } from '../../lib/club.ts';
@@ -51,6 +52,11 @@ export default async function SettingsPage() {
       />
 
       <Accounts accounts={holders} />
+
+      <Link href="/history" className="card list-link month-row" style={{ fontWeight: 600 }}>
+        <span style={{ flexGrow: 1 }}>History of every change</span>
+        <span aria-hidden="true">→</span>
+      </Link>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div>

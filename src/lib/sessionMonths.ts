@@ -23,9 +23,9 @@ export interface MonthTotal {
 
 const live = (clubId: string) => ({ clubId, deletedAt: null });
 
-/** Net of each live session in the date range, from three grouped sums. */
-async function netsBySession(db: Db, clubId: string, date?: { gte: Date; lt: Date }) {
-  const session = { ...live(clubId), ...(date ? { date } : {}) };
+/** Net of each live session (all, a month, or the given ids), from three grouped sums. */
+async function netsBySession(db: Db, clubId: string, only: { date?: { gte: Date; lt: Date }; ids?: string[] } = {}) {
+  const session = { ...live(clubId), ...(only.date ? { date: only.date } : {}), ...(only.ids ? { id: { in: only.ids } } : {}) };
   const sum = { amount: true } as const;
   const [paid, expenses, other] = await Promise.all([
     db.attendance.groupBy({ by: ['sessionId'], where: { session, holderId: { not: null }, paidByDeposit: false }, _sum: sum }),
@@ -80,8 +80,8 @@ export async function sessionRows(db: Db, clubId: string, opts: { month: string 
     select: { id: true, date: true, status: true, _count: { select: { attendance: true } } },
   });
   if (sessions.length === 0) return [];
-  const range = date ?? { gte: sessions.at(-1)!.date, lt: new Date(sessions[0]!.date.getTime() + 1) };
-  const net = await netsBySession(db, clubId, range);
+  // By id for the latest few: a date range on the date-only column can drop the newest day.
+  const net = await netsBySession(db, clubId, date ? { date } : { ids: sessions.map((s) => s.id) });
   return sessions.map((s) => ({
     id: s.id,
     date: s.date.toISOString().slice(0, 10),

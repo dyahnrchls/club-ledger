@@ -105,7 +105,11 @@ describe('sessions by month', () => {
       { id: 'n14', date: '2026-11-14', status: 'CLOSED', players: 2, net: 5_000 },
       { id: 'n7', date: '2026-11-07', status: 'CLOSED', players: 1, net: 15_000 },
     ]);
-    expect((await sessionRows(db, 'club', { take: 2 })).map((r) => r.id)).toEqual(['d5', 'n14']);
+    // The latest few (Home) have the same nets as their month, the newest included.
+    expect((await sessionRows(db, 'club', { take: 2 })).map((r) => [r.id, r.net])).toEqual([
+      ['d5', 25_000 - 15_000 - 5_000],
+      ['n14', 5_000],
+    ]);
     expect(await sessionRows(db, 'club', { month: '2026-01' })).toEqual([]);
     expect(await sessionMonths(db, 'other')).toEqual([]);
   });

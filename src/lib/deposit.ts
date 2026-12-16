@@ -26,19 +26,42 @@ export interface DepositStatus {
   weeks: number;
   /** True when the weeks weren't said and were worked out from the price. */
   guessed: boolean;
-  /** Sessions paid by deposit on or after the day it was paid. */
+  /** Sessions paid by this deposit. */
   used: number;
+  usedDates: string[];
   left: number;
 }
 
 /** The player's latest deposit and how much of it is used, from the sessions marked "Paid by deposit". */
 export function depositStatus(deposits: DepositPaid[], paidByDepositDates: string[], price: number): DepositStatus | null {
   if (deposits.length === 0) return null;
-  const last = [...deposits].sort((a, b) => b.date.localeCompare(a.date))[0]!;
+  const sorted = deposits.map((deposit, index) => ({ deposit, index })).sort((a, b) => a.deposit.date.localeCompare(b.deposit.date) || a.index - b.index);
+  const last = sorted.at(-1)!.deposit;
   const day = last.date.slice(0, 10);
-  const used = paidByDepositDates.filter((d) => d.slice(0, 10) >= day).length;
+  const dates = paidByDepositDates.map((date) => date.slice(0, 10));
+  let sameDayUsesCoveredEarlier = 0;
+  const previous = sorted.at(-2)?.deposit;
+  if (previous) {
+    const previousDay = previous.date.slice(0, 10);
+    const previousUsesBeforeLast = dates.filter((date) => date >= previousDay && date < day).length;
+    const remainingPreviousWeeks = weeksFor(previous, price) - previousUsesBeforeLast;
+    const sameDayUses = dates.filter((date) => date === day).length;
+    if (remainingPreviousWeeks > 0 && sameDayUses >= remainingPreviousWeeks) {
+      sameDayUsesCoveredEarlier = remainingPreviousWeeks;
+    }
+  }
+  let sameDayUsesToSkip = sameDayUsesCoveredEarlier;
+  const usedDates = dates.filter((date) => {
+    if (date < day) return false;
+    if (date === day && sameDayUsesToSkip > 0) {
+      sameDayUsesToSkip--;
+      return false;
+    }
+    return true;
+  });
+  const used = usedDates.length;
   const weeks = weeksFor(last, price);
-  return { last, weeks, guessed: !(last.weeks && last.weeks > 0), used, left: Math.max(0, weeks - used) };
+  return { last, weeks, guessed: !(last.weeks && last.weeks > 0), used, usedDates, left: Math.max(0, weeks - used) };
 }
 
 /**

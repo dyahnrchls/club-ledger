@@ -68,7 +68,16 @@ export default async function PlayerPage({ params }: { params: Promise<{ id: str
   const deposits = deposit.deposits.get(id) ?? [];
   const status = depositStatus(deposits, deposit.usedDates.get(id) ?? [], price);
   const lastHolder = status ? deposits.find((d) => d.date === status.last.date && d.amount === status.last.amount)?.holderId : undefined;
-  const uses = deposit.uses.filter((u) => !status || u.date >= status.last.date).sort((a, b) => b.date.localeCompare(a.date));
+  const remainingUses = new Map<string, number>();
+  for (const date of status?.usedDates ?? []) remainingUses.set(date, (remainingUses.get(date) ?? 0) + 1);
+  const uses = deposit.uses
+    .filter((u) => {
+      const count = remainingUses.get(u.date) ?? 0;
+      if (count === 0) return false;
+      remainingUses.set(u.date, count - 1);
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
 
   const recent = sessions
     .filter((x) => !x.deletedAt && x.entries.some((e) => e.playerId === id))

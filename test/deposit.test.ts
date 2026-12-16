@@ -16,6 +16,15 @@ describe('simple deposits: N of W weeks, no balance', () => {
     expect(status).toMatchObject({ last: { date: '2026-12-12' }, weeks: 2, used: 1, left: 1, guessed: true });
   });
 
+  it('does not count the previous deposit’s final same-day session against the new deposit', () => {
+    const deposits = [
+      { amount: 60_000, weeks: null, date: '2026-11-14' },
+      { amount: 120_000, weeks: null, date: '2026-11-28' },
+    ];
+    const status = depositStatus(deposits, ['2026-11-14', '2026-11-28', '2026-12-05', '2026-12-12', '2026-12-19'], 30_000)!;
+    expect(status).toMatchObject({ last: { date: '2026-11-28' }, weeks: 4, used: 3, left: 1, usedDates: ['2026-12-05', '2026-12-12', '2026-12-19'] });
+  });
+
   it('works out the weeks from the price when not said', () => {
     expect(weeksFor({ amount: 120_000, weeks: null }, 30_000)).toBe(4);
     expect(weeksFor({ amount: 15_000, weeks: null }, 30_000)).toBe(1); // at least one

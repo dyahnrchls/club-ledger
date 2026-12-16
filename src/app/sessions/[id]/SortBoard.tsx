@@ -53,7 +53,7 @@ interface Props {
   newPlayerPrice: number;
   /** The club's weekly target (net). 0: none. */
   weeklyTarget: number;
-  /** History and Delete, shown above the footer. */
+  /** Delete, shown above the footer. */
   children?: ReactNode;
 }
 
@@ -294,7 +294,7 @@ export function SortBoard(props: Props) {
             </div>
           ) : (
             <div className="small" style={{ textAlign: 'center' }}>
-              Tap names to move, rename or remove them. Every change is logged and shows in History.
+              Tap names to move, rename or remove them.
             </div>
           )}
         </div>

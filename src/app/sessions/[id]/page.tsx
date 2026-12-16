@@ -8,25 +8,18 @@ import { priceFor } from '../../../money.ts';
 import { timed } from '../../../lib/perf.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { SortBoard } from './SortBoard.tsx';
-import { History } from './History.tsx';
 import { DeleteSession } from './DeleteSession.tsx';
 
 export const metadata = { title: 'Session · Club Ledger' };
-
-/** The session page shows the latest few; the rest are on /history. */
-const SESSION_HISTORY_ROWS = 5;
-
-/** "Dyah Nurcahyani" → "Dyah": the History reads like the notes did. */
-const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
 export default async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ edit?: string }> }) {
   const [{ id }, { edit }] = await Promise.all([params, searchParams]);
   const session = await auth();
   if (!session) redirect('/');
-  const { club, s, roster, history, changes } = await timed('Session', async () => {
+  const { club, s, roster } = await timed('Session', async () => {
     const club = await currentClub(session.user.id);
     if (!club) redirect('/setup');
-    const [s, roster, history, changes] = await Promise.all([
+    const [s, roster] = await Promise.all([
       prisma.session.findFirst({
         where: { id, clubId: club.id, deletedAt: null },
         include: {
@@ -41,15 +34,8 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         select: { id: true, name: true, type: true, priceOverride: true, aliases: { select: { alias: true } } },
         orderBy: { name: 'asc' },
       }),
-      prisma.auditLog.findMany({
-        where: { sessionId: id, session: { clubId: club.id } },
-        orderBy: [{ at: 'desc' }, { id: 'desc' }],
-        take: SESSION_HISTORY_ROWS,
-        select: { id: true, action: true, before: true, after: true, at: true, actorId: true, actor: { select: { name: true } } },
-      }),
-      prisma.auditLog.count({ where: { sessionId: id, clubId: club.id } }),
     ]);
-    return { club, s, roster, history, changes };
+    return { club, s, roster };
   });
   if (!s) notFound();
 
@@ -60,10 +46,6 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;
   const editable = s.status === 'OPEN' || edit === '1';
   const prices = { MEMBER: club.memberPrice, RECLUB: club.reclubPrice };
-
-  const holderNames = new Map(holders.map((h) => [h.id, h.name]));
-  const entryNames = new Map(s.attendance.map((a) => [a.id, a.player.name]));
-  const actorOrder = [...new Set(history.map((h) => h.actorId).reverse())];
 
   return (
     <main className="screen" style={{ paddingBottom: editable ? 0 : undefined }}>
@@ -126,13 +108,6 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           weeks: a.weeks,
         }))}
       >
-        <History
-          rows={history.map((h) => ({ ...h, at: h.at.toISOString(), actorName: firstName(h.actor.name) }))}
-          ctx={{ holderName: (hid) => holderNames.get(hid), entryName: (eid) => entryNames.get(eid) }}
-          actorOrder={actorOrder}
-          subtitle="Latest changes"
-          more={changes > history.length ? { href: `/history?session=${s.id}`, label: `See all ${changes} changes →` } : undefined}
-        />
         <DeleteSession sessionId={s.id} />
       </SortBoard>
     </main>

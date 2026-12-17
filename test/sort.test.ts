@@ -5,7 +5,9 @@ import {
   canMarkPaidNoShow,
   groupEntries,
   isMoveTarget,
+  latestAttendanceUpdates,
   toMoneySession,
+  type AttendanceHistoryRow,
   type SortEntry,
 } from '../src/lib/sort.ts';
 import { parseExpenseForm } from '../src/lib/expenseForm.ts';
@@ -94,6 +96,38 @@ describe('groupEntries', () => {
       ['Andi · transfer', ['rio', 'Sari'], 60_000, 1],
       ['Cash', [], 0, 0],
     ]);
+  });
+
+  it('orders payment entries oldest update first, newest last', () => {
+    const updated = [
+      entry('older', 'Zoe', { holderId: 'h-andi', updatedAt: 1 }),
+      entry('newer', 'Amy', { holderId: 'h-andi', updatedAt: 2 }),
+    ];
+
+    expect(groupEntries(updated, holders).holders[0]!.entries.map((e) => e.id)).toEqual(['older', 'newer']);
+  });
+});
+
+describe('latestAttendanceUpdates', () => {
+  const row = (id: string, action: string, at: string, before: unknown, after: unknown): AttendanceHistoryRow => ({
+    id,
+    action,
+    at: new Date(at),
+    before,
+    after,
+  });
+
+  it('uses the latest payment history event, including undo', () => {
+    const updates = latestAttendanceUpdates([
+      row('move-a', 'attendance.move', '2026-12-01T10:00:00Z', null, { ids: ['a'], target: { kind: 'holder', holderId: 'h-andi' } }),
+      row('move-b', 'attendance.move', '2026-12-02T10:00:00Z', null, { ids: ['b'], target: { kind: 'holder', holderId: 'h-andi' } }),
+      row('undo-a', 'undo', '2026-12-03T10:00:00Z', null, { of: 'move-a' }),
+      row('add-new', 'attendance.add', '2026-12-04T10:00:00Z', null, { entries: [{ id: 'new' }] }),
+    ]);
+
+    expect(updates.get('a')).toBe(new Date('2026-12-03T10:00:00Z').getTime());
+    expect(updates.get('b')).toBe(new Date('2026-12-02T10:00:00Z').getTime());
+    expect(updates.get('new')).toBe(new Date('2026-12-04T10:00:00Z').getTime());
   });
 });
 

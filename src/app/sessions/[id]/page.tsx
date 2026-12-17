@@ -6,6 +6,7 @@ import { currentClub } from '../../../lib/club.ts';
 import { formatDay } from '../../../lib/format.ts';
 import { priceFor } from '../../../money.ts';
 import { timed } from '../../../lib/perf.ts';
+import { latestAttendanceUpdates } from '../../../lib/sort.ts';
 import { BackLink } from '../../BackLink.tsx';
 import { SortBoard } from './SortBoard.tsx';
 import { DeleteSession } from './DeleteSession.tsx';
@@ -26,6 +27,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           attendance: { include: { player: { select: { name: true, type: true, priceOverride: true } } } },
           expenses: { orderBy: { id: 'asc' } },
           adjustments: { orderBy: { at: 'asc' }, include: { player: { select: { name: true } }, holder: { select: { name: true } } } },
+          auditLogs: { select: { id: true, action: true, before: true, after: true, at: true } },
           club: { select: { holders: { select: { id: true, name: true, kind: true } } } },
         },
       }),
@@ -46,6 +48,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   const came = s.attendance.filter((a) => !(a.noShow && a.holderId === null && !a.paidByDeposit)).length;
   const editable = s.status === 'OPEN' || edit === '1';
   const prices = { MEMBER: club.memberPrice, RECLUB: club.reclubPrice };
+  const updatedAt = latestAttendanceUpdates(s.auditLogs);
 
   return (
     <main className="screen" style={{ paddingBottom: editable ? 0 : undefined }}>
@@ -94,6 +97,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           holderId: a.holderId,
           paidByDeposit: a.paidByDeposit,
           noShow: a.noShow,
+          updatedAt: updatedAt.get(a.id),
           price: priceFor({ id: a.playerId, ...a.player }, prices),
         }))}
         expenses={s.expenses.map((x) => ({ id: x.id, category: x.category, amount: x.amount }))}

@@ -14,6 +14,8 @@ export interface SortEntry {
   holderId: string | null;
   paidByDeposit: boolean;
   noShow: boolean;
+  /** Latest time this payment entry was changed, in milliseconds since epoch. */
+  updatedAt?: number;
   /** Their price today: what they're charged again when moved out of "Paid by deposit". */
   price?: number;
 }
@@ -23,6 +25,62 @@ export interface HolderRef {
   name: string;
   /** An organizer's own account, or the club's cash box. */
   kind?: 'ORGANIZER' | 'CASH';
+}
+
+export interface AttendanceHistoryRow {
+  id: string;
+  action: string;
+  before: unknown;
+  after: unknown;
+  at: Date;
+}
+
+function object(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function idsInEntries(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const id = object(entry).id;
+    return typeof id === 'string' ? [id] : [];
+  });
+}
+
+function changedAttendanceIds(row: AttendanceHistoryRow): string[] {
+  const before = object(row.before);
+  const after = object(row.after);
+  switch (row.action) {
+    case 'attendance.move':
+      return Array.isArray(after.ids) ? after.ids.filter((id): id is string => typeof id === 'string') : [];
+    case 'attendance.add':
+      return idsInEntries(after.entries);
+    case 'attendance.remove':
+      return idsInEntries(before.entries);
+    case 'session.repaste':
+      return [...idsInEntries(before.entries), ...idsInEntries(after.entries)];
+    case 'other.add':
+      return idsInEntries(before.moved);
+    default:
+      return [];
+  }
+}
+
+/** Latest audit-log time that changed each attendance entry, including undo actions. */
+export function latestAttendanceUpdates(rows: AttendanceHistoryRow[]): Map<string, number> {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const updates = new Map<string, number>();
+  const newestFirst = [...rows].sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id));
+
+  for (const row of newestFirst) {
+    const undoOf = row.action === 'undo' ? object(row.after).of : undefined;
+    const changed = typeof undoOf === 'string' ? byId.get(undoOf) : row;
+    if (!changed) continue;
+    for (const id of changedAttendanceIds(changed)) {
+      if (!updates.has(id)) updates.set(id, row.at.getTime());
+    }
+  }
+  return updates;
 }
 
 export type MoveTarget =
@@ -95,9 +153,10 @@ export interface Groups {
 }
 
 const byName = (a: SortEntry, b: SortEntry) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+const byLatestUpdate = (a: SortEntry, b: SortEntry) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0) || byName(a, b);
 
 export function groupEntries(entries: SortEntry[], holders: HolderRef[]): Groups {
-  const sorted = [...entries].sort(byName);
+  const sorted = [...entries].sort(byLatestUpdate);
   return {
     unsorted: sorted.filter((e) => !isPaid(e) && !e.noShow),
     absent: sorted.filter((e) => !isPaid(e) && e.noShow),
